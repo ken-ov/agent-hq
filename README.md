@@ -89,6 +89,26 @@ Set it up for your team: **[SETUP.md](SETUP.md)** (written so a person or an AI 
 
 The loop in one line: **sense** (adapters) → **decide** (rules, no model) → **act** (agent inside the guard) → **write** (gates) → **review** (a different agent) → **judge** (outcome, not rules) → **learn** (redo + lessons + fixes).
 
+## How it compares
+
+Great tools already run coding agents for you. agent-hq is the layer that decides *whether* an agent should run, checks what it did, and makes the team better over time. Descriptions of the other projects are from their own READMEs (December 2026).
+
+| Project | What it is built around | What agent-hq adds |
+|---|---|---|
+| [Orca](https://github.com/stablyai/orca) | a desktop / mobile agent IDE with bots you ask from Slack, Linear or GitHub, running your own Claude Code or Codex | runs as a headless service with no app to install; starts agents on its own when a rule finds work, not only when asked |
+| [Symphony](https://github.com/openai/symphony) | isolated, autonomous implementation runs per piece of project work | an independent reviewer for every run, a redo queue the builder clears first, and an outcome judge that reads what each run actually did |
+| [Cyrus](https://github.com/cyrusagents/cyrus) | a Claude Code background agent for Linear, Slack and GitHub | a team of agents with roles (triage, developer, code review, release, QA, evolve) and an independence rule enforced by the config |
+| [Multica](https://github.com/multica-ai/multica) | a shared task board where people and agents work as teammates | self-improvement: LLM verdicts name the fix, an agent makes one measured change, worse changes are reverted automatically |
+
+What none of them is built around, and agent-hq is:
+
+- **A no-model dispatcher.** Plain rules decide when a model is worth starting, so idle hours cost no tokens.
+- **Quality as a loop, not a review step.** Independent QA, redo items done first, lessons that must become machine checks, an outcome judge whose quotes are checked against the evidence.
+- **Self-improvement under fences.** Agents may change how the team works, never how it is measured or fenced. Every change is measured and reverted if it made things worse.
+- **Zero dependencies, local-first.** Node and a SQLite file. Your data never leaves `workspace/` unless an adapter sends it.
+
+Use them together: any CLI agent, including one those tools drive, can be an agent-hq runner.
+
 ## Screenshots
 
 | Effectiveness | Agents flow |
