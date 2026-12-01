@@ -25,4 +25,4 @@ node bin/hq.mjs doctor
 
 ## Map
 
-`bin/hq.mjs` CLI · `src/core/` engine · `src/adapters/` services · `src/runners/` agent runners · `src/web/` board · `hooks/guard.mjs` · `playbook/` agent content · `docs/` · `test/`.
+`bin/hq.mjs` CLI · `src/core/` engine · `src/adapters/` services · `src/runners/` agent runners · `src/web/` board · `playbook/` agent content · `docs/` · `test/`.

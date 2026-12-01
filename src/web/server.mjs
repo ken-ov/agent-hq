@@ -10,7 +10,18 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { openItems, setStatus } from '../core/inbox.mjs';
 import { status } from '../core/board.mjs';
 import { tasks, redoItems, stopped, ws } from '../core/workspace.mjs';
-import { all } from '../core/store.mjs';
+import { all, kv } from '../core/store.mjs';
+import { agentsHealth, attention, pipeline, shipped, recentRuns, STAGES } from '../core/health.mjs';
+import { effect } from '../core/effect.mjs';
+
+// Effectiveness reads git and every verdict: rebuilt at most once a minute, not on every 4 s snapshot.
+let effectCache = { at: 0, value: null };
+function effectCached(cfg) {
+  if (Date.now() - effectCache.at < 60e3) return effectCache.value;
+  try { effectCache = { at: Date.now(), value: effect(cfg) }; } catch { effectCache = { at: Date.now(), value: null }; }
+  return effectCache.value;
+}
+export const resetEffectCache = () => { effectCache = { at: 0, value: null }; };
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), 'page.html');
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -45,6 +56,16 @@ export function snapshot(cfg) {
     lessons,
     status: st,
     alerts: all("SELECT * FROM alerts WHERE status = 'open' ORDER BY last_seen DESC LIMIT 20"),
+    // The views added for the overview, Agent health, Agents flow and Effectiveness.
+    pipeline: pipeline(),
+    shipped: shipped(7),
+    agents: agentsHealth(cfg),
+    stages: STAGES,
+    attention: attention(cfg),
+    runs: recentRuns(25),
+    sourcesEnabled: Object.entries(cfg.adapters ?? {}).filter(([, o]) => o?.enabled).map(([id]) => id),
+    effect: effectCached(cfg),
+    judge: { last: kv('judge:last') },
   };
 }
 
@@ -61,11 +82,16 @@ export function createWebServer(cfg, env, { log = console.log } = {}) {
       const body = JSON.stringify(current);
       if (body === last) return;
       last = body;
+      rebuilt = new Date().toISOString();
       for (const res of clients) res.write(`data: ${body}\n\n`);
     } catch (e) { log(`snapshot failed: ${e.message}`); }
   };
   const timer = setInterval(refresh, 4000);
   timer.unref?.();
+  // A beat every 15 s, so an open page can tell "nothing changed" from "the connection died" and show Stale instead of Live.
+  let rebuilt = new Date().toISOString();
+  const beat = setInterval(() => { for (const res of clients) res.write(`event: beat\ndata: ${JSON.stringify({ at: new Date().toISOString(), rebuilt })}\n\n`); }, 15e3);
+  beat.unref?.();
 
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
 
@@ -101,6 +127,6 @@ export function createWebServer(cfg, env, { log = console.log } = {}) {
     }
     return json(res, 404, { error: 'not found' });
   });
-  server.on('close', () => clearInterval(timer));
+  server.on('close', () => { clearInterval(timer); clearInterval(beat); });
   return server;
 }

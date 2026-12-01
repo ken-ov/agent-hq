@@ -6,7 +6,7 @@
 2. **One store, many readers.** Agents read `hq brief` / `hq show` from SQLite instead of calling five APIs each run: faster, cheaper, and every agent sees the same picture.
 3. **Ports and adapters.** The core (`src/core/`) knows normalized records and two contracts (adapter, runner). Vendors live only in `src/adapters/` and `src/runners/`.
 4. **Fences outside the agent.** The guard hook, the gates and the reviewer are code or other agents. An agent cannot edit the files that fence it (they are protected paths).
-5. **Never play and referee at once.** A builder's work is graded by a different agent; config validation enforces it.
+5. **Never play and referee at once.** A builder's work is graded by a different agent; config validation enforces it. Its outcome is judged by yet another model call that reads what the session did, not what it says it did.
 6. **Plain files for humans.** Tasks, run reports, lessons and redo items are Markdown in `workspace/`, editable by hand.
 
 ## Layers
@@ -33,11 +33,12 @@ Dependencies point inward: adapters and runners import `base.mjs` and the store 
 | `people`, `messages`, `issues`, `comments`, `alerts` | normalized outside data | adapters (through `sink`) |
 | `search` (FTS5) | text of all the above | `sink` |
 | `items` | what needs someone (ask, bug, comment, triage, alert, mail) | inbox rules, gates, the board |
-| `jobs` | queued / running / done agent work and why | dispatcher |
+| `jobs` | queued / running / done agent work, why, tokens, and the runner's trace | dispatcher |
 | `runs` | one row per agent run (+ the Markdown file) | `hq log`, dispatcher |
 | `claims` | who works on which key until when | `hq claim` |
 | `sources` | last sync, last error, failures in a row per adapter | dispatcher, `hq sync` |
 | `sent` | daily dedupe keys of posted messages | gates |
+| `outcomes` | one verdict per judged session (outcome, worth, cause, fix, evidence, grounded) | the outcome judge |
 | `kv` | cursors, slot marks, the usage-limit reset | everyone |
 
 ## A tick
@@ -53,14 +54,16 @@ tick()
  └─ start: while sessions < maxSessions and no usage limit
           job in hours -> composePrompt -> runner.start(HQ_AGENT=id) -> on exit:
              limit in output -> kv limit:until, job back to queue
-             else job done; no `hq log` from the agent -> the dispatcher logs what it saw
+             credential refused -> kv auth:until, every start held 30 min (hq resume lifts it)
+             else job done + trace stored; no `hq log` from the agent -> the dispatcher logs what it saw
+ └─ judge (every judge.everyMin, beside the agents): finished sessions -> runner.ask -> outcomes
 ```
 
 ## Trust boundaries
 
 | Boundary | Control |
 |---|---|
-| Agent → files / shell | `hooks/guard.mjs` (PreToolUse, fails closed); writable globs, protected paths, deny patterns |
+| Agent → files / shell | `src/core/guard.mjs` (PreToolUse hook, fails closed); writable globs, protected paths, deny patterns |
 | Agent → people | `hq reply` / `hq post` gates; STOP; allowed channels; known tags; confidence → draft |
 | Browser → board | loopback without proxy headers is trusted; anything else needs Basic auth; POST same-origin only |
 | Internet → board | Cloudflare Tunnel (no open port); optionally Cloudflare Access |

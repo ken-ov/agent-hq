@@ -26,9 +26,12 @@ CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, last_ok TEXT, last_erro
 CREATE TABLE IF NOT EXISTS claims (key TEXT PRIMARY KEY, owner TEXT, what TEXT, at TEXT, until TEXT);
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, reason TEXT, status TEXT DEFAULT 'queued', not_before TEXT, created TEXT,
-  started TEXT, ended TEXT, pid INTEGER, exit_code INTEGER);
+  started TEXT, ended TEXT, pid INTEGER, exit_code INTEGER, tokens INTEGER, trace TEXT);
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY, agent TEXT, started TEXT, ended TEXT, result TEXT, summary TEXT, file TEXT);
+CREATE TABLE IF NOT EXISTS outcomes (
+  job INTEGER PRIMARY KEY, agent TEXT, started TEXT, ended TEXT, minutes INTEGER, tokens INTEGER, reason TEXT, outcome TEXT, worth INTEGER,
+  what TEXT, cause TEXT, why TEXT, fix TEXT, evidence TEXT, confidence REAL, grounded INTEGER DEFAULT 0, error TEXT, judge TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, channel TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT, at TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (ref UNINDEXED, source UNINDEXED, body);
@@ -44,7 +47,17 @@ export function open(file = dbFile()) {
   db.exec('PRAGMA busy_timeout = 5000;'); // before WAL: a second process must wait, not fail with SQLITE_BUSY
   if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+// Columns added after a table first shipped: an older store gets them on open. Append only.
+const COLUMNS = [['jobs', 'tokens', 'INTEGER'], ['jobs', 'trace', 'TEXT']];
+function migrate(d) {
+  for (const [table, col, type] of COLUMNS) {
+    const have = d.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+    if (!have.includes(col)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+  }
 }
 
 /** Close and forget the handle (tests open a fresh in-memory store). */

@@ -2,7 +2,7 @@
 
 **A local-first control tower for AI coding agents.** It pulls your team's chat, tracker, mail and alerts into one local store, decides with no model when an agent has real work, starts that agent (Claude Code or any CLI agent), keeps it inside guard rails, has a different agent review the result, and shows all of it on one realtime board.
 
-![Needs you](docs/screenshots/needs-you.png)
+![Overview](docs/screenshots/overview.png)
 
 - **Runs on your machine.** Node 22.5+, zero npm dependencies, SQLite built in. Your data stays in `workspace/`.
 - **Share the board safely** through a Cloudflare Tunnel: no open port, password or Cloudflare Access in front.
@@ -25,12 +25,13 @@ Set it up for your team: **[SETUP.md](SETUP.md)** (written so a person or an AI 
 | **One store** | Adapters sync chat threads, tracker issues + comments, mail and alerts into SQLite with full-text search. Agents read `hq brief` instead of calling every API. | `src/core/store.mjs`, `src/adapters/` |
 | **Inbox rules** | Fixed, explainable rules turn raw data into items: *you were tagged and did not answer*, *a bug report has no task*, *a comment on your issue waits*, *a new issue has no owner*, *an alert is open*, *a person mailed you*. An item closes itself when its condition ends. | `src/core/inbox.mjs` |
 | **No-model dispatcher** | Every 30 s: sync what is due, re-derive the inbox, decide which agent has a reason to run (redo item, new item for its role, runs to review, time slot, cadence + gate), start at most N sessions, respect working hours. | `src/core/dispatcher.mjs` |
-| **Usage-limit aware** | The first session that hits a usage limit pauses every start until the reset; its job goes back to the queue instead of being lost. | `src/core/dispatcher.mjs` |
+| **Usage-limit aware** | The first session that hits a usage limit pauses every start until the reset; its job goes back to the queue instead of being lost. A missing or refused credential (`Not logged in`, `Invalid API key`) holds every start too and shows on the board, instead of failing run after run. | `src/core/dispatcher.mjs` |
+| **Effectiveness** | A separate model call (no tools) judges every finished session on what it *achieved*: moved / partial / no-op / harm, worth its cost or not, the cause, and the one system change that would fix it. It reads the runner's trace (commands, edits, tokens), not only the agent's own report; a verdict whose quotes are not in the evidence is thrown out. The board shows moved share, tokens per moved session, where the waste goes, what to fix, and whether each change to the playbook helped. | `src/core/judge.mjs`, `src/core/effect.mjs`, `playbook/judge.md` |
 | **Independent review** | Each builder names a reviewer that is a *different* agent (`reviewedBy`); config validation refuses self-review. The reviewer runs when there are new runs to grade, sends misses back as redo items (done first next time) and writes lessons. | `src/core/config.mjs`, `playbook/agents/supervisor.md` |
 | **Gates for every write** | `hq reply` posts only above a confidence threshold and in allowed channels, otherwise keeps a draft for you. `hq post` refuses unknown tags, other channels and duplicate reminders. `workspace/STOP` halts everything. | `src/core/gates.mjs` |
-| **Guard rails** | A Claude Code `PreToolUse` hook checks every tool call of an agent session: writable paths per agent, protected files (config, guard, rules), dangerous commands (force push, `reset --hard`, merge without permission, `curl \| sh`, posting around the gates). Fails closed. | `src/core/guard.mjs`, `hooks/guard.mjs` |
+| **Guard rails** | A Claude Code `PreToolUse` hook checks every tool call of an agent session: writable paths per agent, protected files (config, guard, rules), dangerous commands (force push, `reset --hard`, merge without permission, `curl \| sh`, posting around the gates). Fails closed. | `src/core/guard.mjs` (policy + hook in one file) |
 | **Claims** | `hq claim <KEY>`: one owner per task / PR / thread, for agents and humans alike; a second owner is refused with the holder's name. | `src/core/board.mjs` |
-| **Realtime board** | Needs you · Tasks (kanban from `workspace/tasks/*.md`) · Agents (queue, claims, source health, redo, lessons) · Activity. Server-Sent Events, light and dark. | `src/web/` |
+| **Realtime board** | Overview (pipeline, Needs you, Shipped) · Needs you · Open tasks · Shipped timeline · Agent health · Agents flow (stages, reviewer lane, what needs attention) · Effectiveness. Server-Sent Events with a heartbeat (Live / Stale), light and dark, phone width. | `src/web/`, `src/core/health.mjs` |
 | **Playbook** | Expectations, roles, rules, agent procedures, skills and templates in one folder; the dispatcher builds each prompt from it. | `playbook/` |
 | **Any runner** | Claude Code headless (`claude -p`) by default; any CLI agent that reads a prompt on stdin with the `command` runner (Codex, Aider, your script). | `src/runners/` |
 
@@ -69,23 +70,38 @@ Set it up for your team: **[SETUP.md](SETUP.md)** (written so a person or an AI 
                          │  hq reply / hq post (gates) · hq claim · hq log
                          ▼
              ┌────────────────────────┐
-             │  run report            │──► reviewer agent grades it
+             │  run report + trace    │──► reviewer agent grades the rules
              │  workspace/runs/...    │      ├─ pass
-             └────────────────────────┘      └─ miss -> redo item (owner agent does it first)
-                                                       -> lesson -> machine check
+             └───────────┬────────────┘      └─ miss -> redo item (owner agent does it first)
+                         │                             -> lesson -> machine check
+                         ▼
+             ┌────────────────────────┐
+             │  outcome judge         │  one tool-less model call per session:
+             │  (no tools, grounded)  │  moved? worth it? cause? one fix
+             └───────────┬────────────┘
+                         ▼
+                  Effectiveness view: moved share · cost per moved session · waste by cause · did a change help
 ```
 
-The loop in one line: **sense** (adapters) → **decide** (rules, no model) → **act** (agent inside the guard) → **write** (gates) → **review** (a different agent) → **learn** (redo + lessons).
+The loop in one line: **sense** (adapters) → **decide** (rules, no model) → **act** (agent inside the guard) → **write** (gates) → **review** (a different agent) → **judge** (outcome, not rules) → **learn** (redo + lessons + fixes).
 
 ## Screenshots
 
-| Tasks | Agents |
+| Effectiveness | Agents flow |
 |---|---|
-| ![Tasks](docs/screenshots/tasks.png) | ![Agents](docs/screenshots/agents.png) |
+| ![Effectiveness](docs/screenshots/effectiveness.png) | ![Agents flow](docs/screenshots/flow.png) |
 
-| Activity | Dark mode |
+| Agent health | Shipped |
 |---|---|
-| ![Activity](docs/screenshots/activity.png) | ![Dark](docs/screenshots/needs-you-dark.png) |
+| ![Agent health](docs/screenshots/health.png) | ![Shipped](docs/screenshots/shipped.png) |
+
+| Needs you | Open tasks |
+|---|---|
+| ![Needs you](docs/screenshots/needs-you.png) | ![Open tasks](docs/screenshots/tasks.png) |
+
+| Dark mode |
+|---|
+| ![Effectiveness, dark](docs/screenshots/effectiveness-dark.png) |
 
 ## Repository layout
 
@@ -100,14 +116,16 @@ agent-hq/
 │   │   ├── inbox.mjs            rules: raw data -> items
 │   │   ├── dispatcher.mjs       the no-model loop
 │   │   ├── gates.mjs            reply / post rules
-│   │   ├── guard.mjs            the fence policy (pure, tested)
+│   │   ├── guard.mjs            the fence policy (pure, tested) + the Claude Code PreToolUse hook that applies it
+│   │   ├── judge.mjs            the outcome judge: a separate model call grades each finished session
+│   │   ├── effect.mjs           Effectiveness numbers: verdicts, waste by cause, did a change help, machine counts
+│   │   ├── health.mjs           agent health, the flow stages, what needs attention, the Shipped timeline
 │   │   ├── board.mjs            claims, source health, status
 │   │   ├── brief.mjs            what an agent reads first
 │   │   └── workspace.mjs        tasks, runs, lessons, redo, STOP
 │   ├── adapters/              one file per service (chat/, tracker/, mail/, alerts/, demo/) + registry
-│   ├── runners/               claude-code, command (+ registry)
+│   ├── runners/               claude-code, command (+ registry, trace.mjs: what a session really did)
 │   └── web/                   board server + single-page UI
-├── hooks/guard.mjs            Claude Code PreToolUse hook
 ├── playbook/                  expectations, roles, rules, agents, skills, templates
 ├── config/                    example and demo configs
 ├── deploy/                    service.sh (launchd / systemd), cloudflare/tunnel.sh

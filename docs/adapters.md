@@ -77,4 +77,4 @@ export default defineRunner({
 });
 ```
 
-`HQ_AGENT` is always in `env`: it is how the guard knows which agent is calling. If your agent CLI has a hook system, call `hooks/guard.mjs`'s policy (`decide()` in `src/core/guard.mjs`) from it.
+`HQ_AGENT` is always in `env`: it is how the guard knows which agent is calling. If your agent CLI has a hook system, call the policy (`decide()` in `src/core/guard.mjs`) from it, or run that file as the hook if it reads Claude Code's PreToolUse JSON.

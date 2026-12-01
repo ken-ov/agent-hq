@@ -1,10 +1,17 @@
-// The fence policy for agent sessions: a pure function, so it is tested without Claude Code.
-// hooks/guard.mjs feeds it every tool call of a session started by the dispatcher (HQ_AGENT set).
+#!/usr/bin/env node
+// The guard: the fence policy for agent sessions, and the Claude Code PreToolUse hook that applies it (one file).
+//   - `decide()` is a pure function, so the policy is tested without Claude Code.
+//   - Run as a script (`node src/core/guard.mjs`), it is the hook: the claude-code runner passes it with --settings on every
+//     session start, and `hq init` writes it into .claude/settings.json. It reads the tool call on stdin.
+// The hook acts only in sessions the dispatcher started (HQ_AGENT in the env, which the agent cannot change); every other
+// session passes untouched. Blocking = exit 2 with the reason on stderr, which Claude reads and follows.
+// Fail closed: inside an agent session, any error blocks the call (a crash exiting 1 would let it through).
 // An agent may not loosen its own fence or edit the ruler it is graded with: those paths are "protected".
 // This is a guard rail, not a security boundary: a session with a shell can still build an evasion. Pair it with review.
 import { isAbsolute, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_PROTECTED = ['hq.config.json', '.env', '.env.*', 'hooks/**', 'src/**', 'bin/**', 'playbook/expectations.md', 'playbook/roles.md', 'playbook/rules/**'];
+export const DEFAULT_PROTECTED = ['hq.config.json', '.env', '.env.*', 'src/**', 'bin/**', 'playbook/expectations.md', 'playbook/roles.md', 'playbook/rules/**', 'playbook/judge.md'];
 
 export const DEFAULT_DENY = [
   { pattern: 'git\\s+push\\s+.*(--force\\b|-f\\b|--force-with-lease)', why: 'force push rewrites shared history' },
@@ -76,3 +83,27 @@ export function shellWriteTargets(cmd) {
   }
   return out.filter((t) => t && !/^[|>&]/.test(t));
 }
+
+/** The hook: one tool call on stdin -> exit 0 (allow) or exit 2 with the reason (block). */
+async function hook() {
+  const agent = process.env.HQ_AGENT;
+  if (!agent) process.exit(0);
+  try {
+    const chunks = [];
+    for await (const c of process.stdin) chunks.push(c);
+    const event = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    const { loadConfig, HOME } = await import('./config.mjs');
+    const verdict = decide(loadConfig(), agent, event.tool_name, event.tool_input ?? {}, HOME);
+    if (!verdict.allow) {
+      process.stderr.write(`agent-hq guard (${agent}): ${verdict.reason}\n`);
+      process.exit(2);
+    }
+    process.exit(0);
+  } catch (e) {
+    process.stderr.write(`agent-hq guard (${agent}): failed closed: ${e.message}\n`);
+    process.exit(2);
+  }
+}
+
+export const GUARD_FILE = fileURLToPath(import.meta.url);
+if (process.argv[1] && resolve(process.argv[1]) === GUARD_FILE) await hook();

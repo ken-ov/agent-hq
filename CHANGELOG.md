@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 (2026-12-01)
+
+- Outcome judge: a separate, tool-less model call grades every finished session (moved / partial / no-op / harm, worth it, cause, one fix); quotes must be in the evidence or the verdict is not counted. `hq judge`, `hq effect`.
+- Runner traces: the Claude Code runner streams `stream-json` and records commands, edits, tokens and last words per session.
+- Board: Overview with pipeline, Shipped timeline, Agent health, Agents flow, Effectiveness; heartbeat with Live / Stale.
+- A missing or refused runner credential holds every start and shows on the board; `hq resume` lifts it.
+- The guard policy and its Claude Code hook are one file: `src/core/guard.mjs` (the `hooks/` folder is gone; run `hq init` again to refresh `.claude/settings.json`).
+- `hq status` lists what needs attention; a clear message when the board port is in use.
+
 ## 0.1.0 (2026-12-01)
 
 First public release.

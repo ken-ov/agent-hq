@@ -8,11 +8,11 @@
   "adapters": { "demo": { "enabled": true } },
   "runner": { "type": "command", "command": ["node", "-e", "process.stdin.resume();process.stdin.on('end',()=>console.log('demo agent: nothing to do'))"], "maxSessions": 1 },
   "agents": [
-    { "id": "triage", "kind": "builder", "roles": ["pm", "ta", "devops"], "reviewedBy": "supervisor" },
-    { "id": "developer", "kind": "builder", "every": 120, "reviewedBy": "supervisor" },
-    { "id": "supervisor", "kind": "reviewer", "at": ["12:30", "20:30"] },
-    { "id": "scout", "kind": "builder", "at": ["14:00"], "reviewedBy": "supervisor" },
-    { "id": "manager", "kind": "manager", "every": 240 }
+    { "id": "triage", "kind": "builder", "describe": "PM / TA / DevOps assistant", "roles": ["pm", "ta", "devops"], "reviewedBy": "supervisor", "model": "haiku" },
+    { "id": "developer", "kind": "builder", "describe": "senior developer", "every": 120, "reviewedBy": "supervisor", "model": "sonnet" },
+    { "id": "supervisor", "kind": "reviewer", "describe": "QA / supervisor", "at": ["12:30", "20:30"], "model": "sonnet" },
+    { "id": "scout", "kind": "builder", "stage": "find", "describe": "scout", "at": ["14:00"], "reviewedBy": "supervisor", "model": "haiku" },
+    { "id": "manager", "kind": "manager", "describe": "engineering manager", "every": 240, "model": "sonnet" }
   ],
   "reply": { "minConfidence": 0.85, "allowedChannels": ["#team"] },
   "web": { "port": 4400, "user": "admin" }

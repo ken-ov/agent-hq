@@ -4,7 +4,7 @@ import { writeFileSync, existsSync } from 'node:fs';
 import { ws, init, logRun, lesson, redoAdd, redoItems } from './workspace.mjs';
 import { derive, setStatus, openItems } from './inbox.mjs';
 import { claim, sourceOk } from './board.mjs';
-import { get, run } from './store.mjs';
+import { get, run, upsert } from './store.mjs';
 
 const TASKS = {
   'DEMO-12': ['Billing page shows the old plan after upgrade', 'doing', 'developer', 'Fix the cache key, add an HTTP test, open the PR', '', ['root cause: plan cached per session, not per account (log line + repro)']],
@@ -44,6 +44,7 @@ export async function seedDemo(cfg, adapters) {
     run("INSERT INTO jobs (agent, reason, status, created, started, not_before) VALUES ('developer', 'cadence every 120 min', 'running', ?, ?, ?)", at(8).toISOString(), at(7).toISOString(), at(8).toISOString());
     run("INSERT INTO jobs (agent, reason, status, created, not_before) VALUES ('supervisor', '3 run(s) to review', 'queued', ?, ?)", at(3).toISOString(), at(3).toISOString());
   }
+  seedEffect(now);
   claim('DEMO-12', 'developer', { what: 'fixing the plan cache', hours: 3 });
   if (!redoItems().length) redoAdd('developer', 'DEMO-14: the PR body needs one evidence line per check (test name + CI run link).');
   if (!existsSync(ws('lessons.md')) || !/supervisor/.test((await import('node:fs')).readFileSync(ws('lessons.md'), 'utf8'))) {
@@ -53,4 +54,51 @@ export async function seedDemo(cfg, adapters) {
   // One drafted reply, so the board shows how a low-confidence answer waits for the owner.
   const ask = openItems().find((i) => i.kind === 'ask' && /billing/i.test(i.summary));
   if (ask && !ask.draft) setStatus(ask.id, 'drafted', { draft: 'Yes: the fix is in review (DEMO-12) and goes out with today\'s 16:00 release if CI stays green.', confidence: 0.7 });
+}
+
+// A week of judged sessions, so the Effectiveness view has something to show. Deterministic (no Math.random): the same demo
+// every time. Each: [agent, daysAgo, hour, minutes, tokensK, outcome, worth, cause, what, why, fix].
+const SESSIONS = [
+  ['triage', 6, 9, 6, 180, 'moved', true, 'none', 'Answered Alice on the billing plan with the release time', '', 'none'],
+  ['developer', 6, 11, 38, 1450, 'moved', true, 'none', 'PR opened for DEMO-7 with a failing-first test', '', 'none'],
+  ['supervisor', 6, 13, 9, 260, 'moved', true, 'none', 'Graded 2 runs, sent DEMO-14 back for evidence', '', 'none'],
+  ['triage', 6, 16, 3, 90, 'noop', false, 'nothing-to-do', 'nothing', 'Woke on a bot message that needed no answer', 'Skip items whose author is a bot in the mention rule'],
+  ['developer', 5, 10, 52, 2100, 'partial', true, 'waits-on-system', 'Branch pushed for DEMO-12; CI still red on an unrelated flaky test', 'CI flake held the PR', 'Quarantine the flaky e2e test so unrelated PRs are not blocked'],
+  ['scout', 5, 14, 22, 640, 'moved', true, 'none', 'One proposal: cache sync cursors per source', '', 'none'],
+  ['triage', 5, 15, 4, 110, 'noop', false, 'nothing-to-do', 'nothing', 'Re-read the same alert already routed an hour before', 'Give triage a gate: start only when an item is newer than its last run'],
+  ['developer', 4, 9, 41, 1700, 'moved', true, 'none', 'DEMO-7 released; 429s observed at the limit in staging', '', 'none'],
+  ['supervisor', 4, 12, 7, 210, 'moved', true, 'none', 'Graded 3 runs, 1 lesson recorded', '', 'none'],
+  ['manager', 4, 16, 18, 520, 'noop', false, 'nothing-to-do', 'nothing', 'Re-routed nothing: every task had an owner and progress', 'Run the manager only when a task has had no Done line for 24 h'],
+  ['triage', 3, 10, 5, 140, 'moved', true, 'none', 'Filed DEMO-15 from a Safari bug report with steps', '', 'none'],
+  ['developer', 3, 13, 60, 2600, 'partial', false, 'ran-out', 'Diagnosis of DEMO-12 saved in the task file', 'Killed at the 60 min limit while re-running the whole test suite', 'Run only the affected test file before the full suite'],
+  ['supervisor', 3, 20, 8, 240, 'moved', true, 'none', 'Graded 2 runs: 1 pass, 1 miss to redo', '', 'none'],
+  ['triage', 2, 9, 4, 120, 'moved', true, 'none', 'Routed alert API-311 to devops with the first failing release', '', 'none'],
+  ['developer', 2, 11, 35, 1300, 'moved', true, 'none', 'DEMO-14 PR opened with test and CI link', '', 'none'],
+  ['developer', 2, 15, 28, 1100, 'noop', false, 'rework', 'nothing', 'Re-verified DEMO-7 which was already released and checked', 'Mark a released task done so the developer gate stops picking it'],
+  ['scout', 2, 14, 25, 700, 'noop', false, 'wrong-target', 'nothing', 'Researched a framework the team does not use', 'List the team stack in the scout prompt and skip other stacks'],
+  ['supervisor', 2, 20, 6, 200, 'moved', true, 'none', 'Graded 2 runs, both pass', '', 'none'],
+  ['triage', 1, 10, 6, 160, 'moved', true, 'none', 'Drafted a reply to Alice (kept as draft at 0.7 confidence)', '', 'none'],
+  ['developer', 1, 11, 44, 1800, 'partial', true, 'waits-on-human', 'DEMO-12 fix ready; waits on the owner to approve the cache change', 'The owner has not answered the approval ask', 'Post the approval ask with a default and a deadline instead of waiting'],
+  ['supervisor', 1, 13, 9, 250, 'moved', true, 'none', 'Graded 3 runs, sent R-1 back to the developer', '', 'none'],
+  ['manager', 1, 16, 12, 380, 'moved', true, 'none', 'Moved DEMO-9 to the owner with what was tried', '', 'none'],
+  ['triage', 0, 9, 3, 100, 'noop', false, 'nothing-to-do', 'nothing', 'No new asks since the last run', 'Give triage a gate: start only when an item is newer than its last run'],
+  ['developer', 0, 10, 36, 1500, 'moved', true, 'none', 'DEMO-12 cache fix merged with an HTTP test', '', 'none'],
+];
+
+function seedEffect(now) {
+  if (get('SELECT 1 FROM outcomes LIMIT 1')) return;
+  const day = 24 * 36e5;
+  for (const [agent, daysAgo, hour, minutes, k, outcome, worth, cause, what, why, fix] of SESSIONS) {
+    const start = new Date(now - daysAgo * day); start.setHours(hour, 7, 0, 0);
+    if (start.getTime() > now - (minutes + 10) * 60e3) start.setTime(now - (minutes + 10) * 60e3);
+    const end = new Date(start.getTime() + minutes * 60e3);
+    const tokens = k * 1000;
+    const trace = { sessionId: null, model: 'demo', tools: { Bash: 6, Read: 9, Edit: outcome === 'moved' ? 3 : 0 }, work: outcome === 'moved' ? [`hq log --agent ${agent} --result done`] : [], files: [], last: what, tokens: { weighted: tokens }, costUsd: null, turns: null };
+    const r = run("INSERT INTO jobs (agent, reason, status, created, started, ended, not_before, exit_code, tokens, trace) VALUES (?, ?, 'done', ?, ?, ?, ?, 0, ?, ?)",
+      agent, agent === 'supervisor' ? 'runs to review' : agent === 'triage' ? 'new inbox item(s) for pm' : 'cadence', start.toISOString(), start.toISOString(), end.toISOString(), start.toISOString(), tokens, JSON.stringify(trace));
+    upsert('outcomes', {
+      job: Number(r.lastInsertRowid), agent, started: start.toISOString(), ended: end.toISOString(), minutes, tokens, reason: 'demo',
+      outcome, worth: worth ? 1 : 0, what, cause, why, fix, evidence: JSON.stringify([`Its last words: ${what}`]), confidence: 0.8, grounded: 1, judge: 'demo', at: end.toISOString(),
+    }, 'job');
+  }
 }

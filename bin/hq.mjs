@@ -43,6 +43,10 @@ Act (every write goes through a gate)
   hq lesson "<what went wrong -> the check that prevents it>"
   hq redo add --to <agent> "<what>"   hq redo close R-<n>   hq redo list
   hq stop | hq resume             pause / resume every agent (workspace/STOP)
+
+Effectiveness (a separate model judges each finished session on its outcome)
+  hq judge [--max 8] [--dry]      judge finished sessions now (--dry prints the first dossier, calls nothing)
+  hq effect [--days 7] [--json]   moved share, tokens per moved session, by agent, where the waste goes, what to fix
 `;
 
 function flags(args) {
@@ -89,7 +93,7 @@ async function init({ quiet = false } = {}) {
   // The guard hook, as project settings: sessions the dispatcher starts in this folder load it.
   const settings = join(HOME, '.claude/settings.json');
   if (!existsSync(settings)) {
-    writeFileSync(settings, `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `node "${join(ROOT, 'hooks/guard.mjs')}"` }] }] } }, null, 2)}\n`);
+    writeFileSync(settings, `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `node "${join(ROOT, 'src/core/guard.mjs')}"` }] }] } }, null, 2)}\n`);
     made.push(settings);
   }
   if (!quiet) print(made.length ? `created:\n  ${made.join('\n  ')}\nnext: edit hq.config.json and .env, then run \`hq doctor\`` : 'already initialised; run `hq doctor`');
@@ -112,7 +116,9 @@ async function web() {
   const { createWebServer } = await import('../src/web/server.mjs');
   const port = Number(env.HQ_WEB_PORT ?? cfg.web.port ?? 4400);
   const host = env.HQ_WEB_HOST ?? '127.0.0.1';
-  createWebServer(cfg, env).listen(port, host, () => console.log(`board: http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`));
+  const server = createWebServer(cfg, env);
+  server.on('error', (e) => die(e.code === 'EADDRINUSE' ? `port ${port} is in use: stop the other process, or set HQ_WEB_PORT=<free port> (or web.port in hq.config.json)` : `board: ${e.message}`));
+  server.listen(port, host, () => console.log(`board: http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`));
 }
 
 async function runLoop({ once = false } = {}) {
@@ -131,7 +137,7 @@ async function runLoop({ once = false } = {}) {
       for (const s of r.started) console.log(stamp(), `started ${s.agent}`);
     } catch (e) { console.error(stamp(), `tick failed: ${e.stack ?? e.message}`); }
   };
-  if (once) { await tick(); await Promise.all([...d.sessions.values()].map((s) => s.session.done)); return; }
+  if (once) { await tick(); await Promise.all([...d.sessions.values()].map((s) => s.session.done)); await d.judging(); return; }
   await web();
   await tick();
   setInterval(tick, (cfg.dispatcher.tickSeconds ?? 30) * 1000);
@@ -164,7 +170,7 @@ async function doctor() {
       if ((a.kind ?? 'builder') === 'builder' && !a.reviewedBy) warn(`agent ${a.id} has no reviewer`, 'set "reviewedBy" to a reviewer agent: nobody should grade their own work');
     }
     const settings = join(HOME, '.claude/settings.json');
-    ok('guard hook registered', existsSync(settings) && readFileSync(settings, 'utf8').includes('hooks/guard.mjs'), 'run `hq init`');
+    ok('guard hook registered', existsSync(settings) && readFileSync(settings, 'utf8').includes('src/core/guard.mjs'), 'run `hq init`');
     const env = loadEnv();
     if (cfg.runner.type === 'claude-code' && !env.CLAUDE_CODE_OAUTH_TOKEN && !env.ANTHROPIC_API_KEY) warn('no CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in .env', 'a service-run `claude -p` cannot use your terminal login: run `claude setup-token` and put the token in .env');
     if (!env.HQ_WEB_PASSWORD) warn('HQ_WEB_PASSWORD is not set', 'the board works on localhost only; set it before a Cloudflare Tunnel');
@@ -251,7 +257,9 @@ const commands = {
       'Queue:', ...(s.jobs.length ? s.jobs.map((j) => `  ${j.agent.padEnd(12)} ${j.status.padEnd(8)} ${j.reason}`) : ['  (empty)']),
       'Claims:', ...(s.claims.length ? s.claims.map((c) => `  ${c.key.padEnd(12)} ${c.owner} until ${c.until.slice(11, 16)}`) : ['  (none)']),
       'Agents:', ...s.agents.map((a) => `  ${a.id.padEnd(12)} ${a.kind.padEnd(9)} last: ${a.last ? `${a.last.result} ${a.last.ended.slice(0, 16)}` : 'never'}`)];
-    if (s.limitUntil && Date.parse(s.limitUntil) > Date.now()) lines.unshift(`USAGE LIMIT until ${s.limitUntil}`);
+    const { attention } = await import('../src/core/health.mjs');
+    const att = attention(loadConfig());
+    if (att.length) lines.unshift('Needs attention:', ...att.map((a) => `  ${a.kind.toUpperCase().padEnd(9)} ${a.text}`));
     print(lines.join('\n'));
   },
   async log() {
@@ -266,8 +274,21 @@ const commands = {
     if (f._[0] === 'add') return print(ws.redoAdd(f.to ?? die('hq redo add needs --to <agent>'), f._.slice(1).join(' ') || die('what should be redone?')));
     print(ws.redoItems());
   },
+  async judge() {
+    const { cfg, env } = await context();
+    const { loadRunner } = await import('../src/runners/index.mjs');
+    const { judgePending } = await import('../src/core/judge.mjs');
+    const r = await judgePending(cfg, loadRunner(cfg, env), { max: f.max ? Number(f.max) : undefined, dry: Boolean(f.dry), log: print });
+    if (f.dry) print(r.judged[0]?.dossier ?? r.skipped ?? 'nothing to judge');
+    else print(r.skipped ? `judge skipped: ${r.skipped}` : r.judged.length ? `${r.judged.length} session(s) judged` : 'nothing to judge');
+  },
+  async effect() {
+    const { effect, effectText } = await import('../src/core/effect.mjs');
+    const e = effect(loadConfig(), { days: Number(f.days ?? 7) });
+    print(f.json ? JSON.stringify(e) : effectText(e));
+  },
   async stop() { const ws = await import('../src/core/workspace.mjs'); ws.init(); writeFileSync(ws.ws('STOP'), `${new Date().toISOString()}\n`); print('STOP on: no agent starts, no message is sent'); },
-  async resume() { const ws = await import('../src/core/workspace.mjs'); const { rmSync } = await import('node:fs'); rmSync(ws.ws('STOP'), { force: true }); print('resumed'); },
+  async resume() { const ws = await import('../src/core/workspace.mjs'); const { rmSync } = await import('node:fs'); rmSync(ws.ws('STOP'), { force: true }); const { kv } = await import('../src/core/store.mjs'); kv('auth:until', null); print('resumed'); },
 };
 
 const fn = commands[cmd];

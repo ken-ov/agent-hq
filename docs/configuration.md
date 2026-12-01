@@ -32,13 +32,23 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
     "maxSessions": 2,                      // sessions at once, all agents together
     "timeoutMin": 60,                      // a session is killed after this
     "args": ["--permission-mode", "acceptEdits"],   // extra CLI flags (claude-code)
-    "command": ["codex", "exec", "-"]      // (command runner) argv; prompt on stdin; {agent} {model} replaced
+    "command": ["codex", "exec", "-"],     // (command runner) argv; prompt on stdin; {agent} {model} replaced
+    "askCommand": ["codex", "exec", "-"]   // (command runner, optional) one tool-less call for the outcome judge
+  },
+  "judge": {                               // the outcome judge (src/core/judge.mjs, prompt playbook/judge.md)
+    "enabled": true,
+    "model": "sonnet",                     // the judge's model; a different, cheaper one than the agents is fine
+    "everyMin": 30,                        // the dispatcher starts a judge pass at most this often
+    "max": 8,                              // sessions per pass
+    "hours": 48                            // only sessions that ended in this window
   },
   "dispatcher": { "tickSeconds": 30, "syncEveryMin": 5 },
   "agents": [
     {
       "id": "triage",                      // kebab-case; prompt defaults to playbook/agents/<id>.md
       "kind": "builder",                   // builder | reviewer | manager
+      "describe": "PM / TA assistant",     // one line shown on the board and given to the outcome judge
+      "stage": "triage",                   // flow view column: manage|intake|triage|find|build|review|release (default from kind/roles)
       "prompt": "playbook/agents/triage.md",
       "roles": ["pm", "ta", "devops"],     // inbox roles that wake it: pm (asks, comments, triage, mail), ta (bugs), devops (alerts)
       "every": 120,                        // cadence in minutes (optional)
@@ -61,7 +71,7 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
   },
   "guard": {
     "writable": ["workspace/**"],          // every agent may write here
-    "protected": [],                       // added to the built-in list (config, .env, hooks, src, bin, rules)
+    "protected": [],                       // added to the built-in list (config, .env, src, bin, rules, the judge prompt)
     "deny": []                             // extra { pattern, why } shell rules for every agent
   },
   "web": { "port": 4400, "user": "admin" } // password: HQ_WEB_PASSWORD in .env
@@ -77,3 +87,9 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
 5. Its `every` cadence elapsed and its `gate` (if any) exits 0. A failing gate records an `idle` job: no model starts.
 
 It still waits in the queue while outside `hours`, while a usage limit holds, or while `maxSessions` are busy.
+
+## The outcome judge
+
+Every finished model session (not idle gate checks) gets one verdict from a separate, tool-less model call: `moved | partial | noop | harm`, `worth` true/false, a cause, and one fix. Input = a dossier: why it started, minutes, tokens, the agent's own run report (a claim) and the runner's trace (state-changing commands, edited files, last words). Every quote the verdict cites must be in the dossier, else the verdict is kept as ungrounded and not counted. A call that fails for an outside reason (usage limit, network) is retried on the next pass.
+
+`hq judge --dry` prints the next dossier without calling a model. `hq effect` prints the numbers; the board's Effectiveness tab shows them. The Claude Code runner supports the judge out of the box; the command runner needs `askCommand`.

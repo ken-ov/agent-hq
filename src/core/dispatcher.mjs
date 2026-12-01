@@ -4,7 +4,8 @@
 //   3. plan   for each agent, decide WHY it should run now (redo item, new inbox item for its roles, runs to review, a time slot,
 //             its cadence + gate). No reason = no session: an agent never opens a model only to find nothing to do.
 //   4. start  queued jobs, at most runner.maxSessions at once, one per agent, inside the agent's hours, unless a usage limit holds.
-// A session that hits a usage limit stops every start until the reset and its job goes back to the queue.
+// A session that hits a usage limit stops every start until the reset and its job goes back to the queue; a refused credential
+// holds every start for AUTH_HOLD_MIN. Beside the agents, the outcome judge (judge.mjs) grades finished sessions every judge.everyMin.
 import { execSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -14,8 +15,17 @@ import { derive } from './inbox.mjs';
 import { sourceOk, sourceFailed } from './board.mjs';
 import { brief } from './brief.mjs';
 import { stopped, redoItems, logRun } from './workspace.mjs';
+import { judgeDue, judgePending } from './judge.mjs';
 
 const nowIso = () => new Date().toISOString();
+export const AUTH_HOLD_MIN = 30;
+/** Pure: the runner said its credential is missing or refused -> a short reason, else null. */
+export function authError(output = '') {
+  const m = String(output).match(/Not logged in|Invalid API key|invalid x-api-key|authentication_error|OAuth token (?:has )?expired|Credit balance is too low/i);
+  return m ? m[0] : null;
+}
+/** The readable end of a session: the runner's trace when it has one, else the last lines of its output. */
+const lastWords = (output, trace) => trace?.last || String(output).trim().split('\n').slice(-20).join('\n');
 const hhmm = (d) => d.toTimeString().slice(0, 5);
 /** Local calendar day (slots are local times, so their day must be local too). */
 const localDay = (d) => d.toLocaleDateString('sv');
@@ -79,6 +89,7 @@ export function composePrompt(cfg, agent, reason) {
 export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, cwd = HOME }) {
   const sessions = new Map(); // job id -> { session, timer }
   let syncing = null;
+  let judging = null;
 
   async function sync(force = false) {
     const every = (cfg.dispatcher.syncEveryMin ?? 5) * 60e3;
@@ -110,27 +121,41 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     return planned;
   }
 
-  function finish(job, agent, { code, output }) {
+  function finish(job, agent, { code, output, trace }) {
     clearTimeout(sessions.get(job.id)?.timer);
     sessions.delete(job.id);
-    const reset = runner.limitReset(output);
+    const said = `${output}\n${trace?.last ?? ''}`;
+    const reset = runner.limitReset(said);
     if (reset) {
       kv('limit:until', reset.toISOString());
       run("UPDATE jobs SET status = 'queued', not_before = ?, pid = NULL WHERE id = ?", reset.toISOString(), job.id);
       log(`usage limit: ${agent.id} requeued until ${reset.toISOString()}`);
       return;
     }
-    run("UPDATE jobs SET status = 'done', ended = ?, exit_code = ? WHERE id = ?", nowIso(), code, job.id);
+    // No credential, or a wrong one: every session would fail the same way. Hold all starts and say so on the board.
+    const auth = authError(said);
+    if (auth) {
+      kv('auth:error', JSON.stringify({ at: nowIso(), agent: agent.id, message: auth }));
+      kv('auth:until', new Date(Date.now() + AUTH_HOLD_MIN * 60e3).toISOString());
+      run("UPDATE jobs SET status = 'queued', pid = NULL WHERE id = ?", job.id); // the global hold gates it; `hq resume` lifts it at once
+      log(`runner credential refused (${auth}): no session starts for ${AUTH_HOLD_MIN} min; fix .env, then \`hq resume\``);
+      return;
+    }
+    kv('auth:error', null);
+    run("UPDATE jobs SET status = 'done', ended = ?, exit_code = ?, tokens = ?, trace = ? WHERE id = ?",
+      nowIso(), code, trace?.tokens?.weighted ?? null, trace ? JSON.stringify(trace) : null, job.id);
     // An agent should log its own run; when it did not, the dispatcher records what it can see.
     if (!get('SELECT 1 FROM runs WHERE agent = ? AND ended >= ?', agent.id, job.started)) {
       logRun({ agent: agent.id, result: code === 0 ? 'partial' : 'failed', started: job.started,
-        summary: `session ended (exit ${code}) without hq log`, body: output.trim().split('\n').slice(-20).join('\n') });
+        summary: `session ended (exit ${code}) without hq log`, body: lastWords(output, trace) || '(no output)' });
     }
   }
 
   function start() {
     const limit = kv('limit:until');
     if (limit && Date.parse(limit) > Date.now()) return [];
+    const authHold = kv('auth:until');
+    if (authHold && Date.parse(authHold) > Date.now()) return [];
     const started = [];
     const queued = all("SELECT * FROM jobs WHERE status = 'queued' AND not_before <= ? ORDER BY id", nowIso());
     for (const job of queued) {
@@ -164,8 +189,13 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     const inbox = derive(cfg);
     const planned = plan();
     const started = start();
+    // The outcome judge runs beside the agents, never blocking a tick, one pass at a time.
+    if (!judging && judgeDue(cfg, runner)) {
+      kv('judge:last', nowIso());
+      judging = judgePending(cfg, runner, { log }).catch((e) => log(`judge failed: ${e.message}`)).finally(() => { judging = null; });
+    }
     return { synced, inbox, planned, started };
   }
 
-  return { tick, sync, plan, start, recover, sessions };
+  return { tick, sync, plan, start, recover, sessions, judging: () => judging };
 }

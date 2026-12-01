@@ -1,6 +1,6 @@
 {
   "name": "agent-hq",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A local-first control tower for AI coding agents: one store for chat, tracker, mail and alerts, a no-model dispatcher, guard rails and a realtime board.",
   "license": "MIT",
   "type": "module",
@@ -15,5 +15,5 @@
     "check:leaks": "node scripts/check-leaks.mjs"
   },
   "keywords": ["ai-agents", "claude-code", "orchestration", "slack", "linear", "devops", "local-first"],
-  "files": ["bin", "src", "hooks", "playbook", "config", "deploy", "integrations", "scripts"]
+  "files": ["bin", "src", "playbook", "config", "deploy", "integrations", "scripts"]
 }

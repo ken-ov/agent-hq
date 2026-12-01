@@ -2,176 +2,625 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)">
 <title>agent-hq board</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%233b5bdb%27/%3E%3Cpath d=%27M9 22V10h3v5h8v-5h3v12h-3v-5h-8v5z%27 fill=%27white%27/%3E%3C/svg%3E">
 <style>
-:root {
-  --bg: #f6f7f9; --panel: #ffffff; --ink: #14171f; --muted: #5d6675; --line: #e3e6eb; --soft: #eef1f5;
-  --accent: #3b5bdb; --ok: #2f9e44; --warn: #e8590c; --bad: #e03131; --info: #1c7ed6; --violet: #7048e8;
-  --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.06);
+/* Tokens. Light by default, dark from the OS, or forced with <html data-theme="light|dark">. */
+:root{color-scheme:light dark;
+--bg:#f7f6f3;--panel:#ffffff;--raise:#fbfaf8;--ink:#18181b;--ink-2:#3f3f46;--muted:#71717a;--faint:#a1a1aa;--line:#e9e7e2;--line-2:#f1efea;
+--gold:#a87b2f;--gold-bg:#f8f1e3;--green:#2f7d5b;--green-bg:#e8f3ed;--blue:#3a5bc7;--blue-bg:#ebeffb;--red:#b4433a;--red-bg:#f8e9e7;--violet:#6d4fc2;--violet-bg:#efebfa;--brand:#3b5bdb;
+--shadow:0 1px 2px rgba(24,24,27,.04),0 4px 16px -8px rgba(24,24,27,.08);--r:14px;
+--sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+--bg:#0e0f11;--panel:#151619;--raise:#1a1b1f;--ink:#f4f4f5;--ink-2:#d4d4d8;--muted:#9a9aa3;--faint:#62626b;--line:#25262b;--line-2:#1e1f23;
+--gold:#d4ad66;--gold-bg:#2a2317;--green:#5fbf8f;--green-bg:#15251d;--blue:#8aa4f0;--blue-bg:#171d2e;--red:#e07a70;--red-bg:#2c1816;--violet:#a891ea;--violet-bg:#1f1a2e;--brand:#5b7cf0;
+--shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px -12px rgba(0,0,0,.5)}}
+:root[data-theme="dark"]{color-scheme:dark;
+--bg:#0e0f11;--panel:#151619;--raise:#1a1b1f;--ink:#f4f4f5;--ink-2:#d4d4d8;--muted:#9a9aa3;--faint:#62626b;--line:#25262b;--line-2:#1e1f23;
+--gold:#d4ad66;--gold-bg:#2a2317;--green:#5fbf8f;--green-bg:#15251d;--blue:#8aa4f0;--blue-bg:#171d2e;--red:#e07a70;--red-bg:#2c1816;--violet:#a891ea;--violet-bg:#1f1a2e;--brand:#5b7cf0;
+--shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px -12px rgba(0,0,0,.5)}
+*{box-sizing:border-box}[hidden]{display:none!important}html{-webkit-text-size-adjust:100%;scroll-padding-top:120px}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 var(--sans);-webkit-font-smoothing:antialiased;padding-bottom:env(safe-area-inset-bottom);overflow-x:hidden}
+a{color:inherit;text-decoration:none}a:hover{color:var(--blue)}
+.line a,.links a,.af-li a{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}.line a:hover,.links a:hover{text-decoration-color:currentColor}
+code{font:12px var(--mono);background:var(--line-2);border-radius:5px;padding:1px 5px}
+b.at{font-weight:600;color:var(--blue)}
+.muted{color:var(--muted)}
+.stopbar{background:var(--red);color:#fff;padding:10px 20px;text-align:center;font-weight:600;font-size:13px}
+/* header */
+.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid var(--line)}
+.top-in{max-width:1480px;margin:0 auto;padding:14px clamp(16px,3vw,40px) 0;padding-top:max(14px,env(safe-area-inset-top))}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.mark{width:34px;height:34px;border-radius:10px;background:var(--brand);display:grid;place-items:center;flex:none}
+.brand h1{font-size:16px;font-weight:650;letter-spacing:-.015em;margin:0;line-height:1.2}
+.brand p{margin:0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.actions{display:flex;align-items:center;gap:8px}
+.search{position:relative}.search input{font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:7px 30px 7px 32px;width:240px;outline:none;transition:border-color .15s,box-shadow .15s}
+.search input:focus{border-color:var(--faint);box-shadow:0 0 0 4px var(--line-2)}.search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--faint)}
+.search kbd{position:absolute;right:9px;top:50%;transform:translateY(-50%);font:11px var(--sans);color:var(--faint);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.live{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel);white-space:nowrap}
+.live i{width:7px;height:7px;border-radius:50%;background:var(--faint)}.live.on i{background:var(--green);box-shadow:0 0 0 3px var(--green-bg);animation:pulse 2.4s infinite}.live.off i{background:var(--red)}.live.off{color:var(--red)}
+@keyframes pulse{50%{opacity:.4}}
+.icon-btn{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink-2);cursor:pointer}.icon-btn:hover{border-color:var(--faint)}.icon-btn.spin svg{animation:rot .8s linear infinite}@keyframes rot{to{transform:rotate(360deg)}}
+.nav{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin-top:12px}.nav::-webkit-scrollbar{display:none}
+.nav button{flex:none;font:500 13px var(--sans);color:var(--muted);padding:9px 12px 11px;border:0;border-bottom:2px solid transparent;background:none;display:inline-flex;gap:8px;align-items:center;cursor:pointer}
+.nav button:hover{color:var(--ink)}.nav button.on{color:var(--ink);border-bottom-color:var(--ink)}
+.nav button b{font-weight:600;font-size:11px;color:var(--muted);background:var(--line-2);border-radius:999px;padding:1px 7px;font-variant-numeric:tabular-nums}.nav button.hot b{background:var(--gold-bg);color:var(--gold)}.nav button.bad b{background:var(--red-bg);color:var(--red)}
+/* layout */
+main{max-width:1480px;margin:0 auto;padding:28px clamp(16px,3vw,40px) 56px;display:flex;flex-direction:column;gap:22px}
+.top-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:22px;align-items:center}
+.hero h2{font-size:clamp(22px,2.6vw,30px);font-weight:600;letter-spacing:-.025em;margin:0;line-height:1.15}.hero h2 em{font-style:normal;color:var(--gold)}.hero h2 small{font-weight:400;opacity:.7}
+.hero p{margin:6px 0 0;color:var(--muted);font-size:13px}
+.cols{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:22px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:22px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:22px;align-items:start}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);min-width:0;overflow:hidden;container-type:inline-size}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:16px 20px 12px;border-bottom:1px solid var(--line-2)}
+.ph h3{font-size:14px;font-weight:600;margin:0;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+.ph h3 .count{font-size:12px;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
+.ph .hint{font-size:12px;color:var(--faint)}
+.pb{padding:4px 20px 10px}
+.eyebrow{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:16px 0 4px}
+.section-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-top:6px}
+.section-title h2{font-size:18px;font-weight:600;letter-spacing:-.02em;margin:0}.section-title p{margin:0;font-size:12.5px;color:var(--muted);max-width:760px}
+.empty{font-size:13px;color:var(--muted);padding:18px 0;text-align:center}
+.foot{font-size:12px;color:var(--faint);text-align:center;padding-top:8px}
+.skeleton{height:140px;border-radius:var(--r);background:linear-gradient(90deg,var(--line-2),var(--panel),var(--line-2));background-size:200% 100%;animation:sk 1.4s infinite}@keyframes sk{to{background-position:-200% 0}}
+.warnbox{border:1px solid color-mix(in srgb,var(--red) 40%,var(--line));background:var(--red-bg);color:var(--red);border-radius:var(--r);padding:12px 18px;font-size:13px;font-weight:500}
+/* tags, buttons, lines */
+.tag{font-size:11px;font-weight:500;padding:2px 8px;border-radius:999px;background:var(--line-2);color:var(--ink-2);white-space:nowrap}
+.t-gold{background:var(--gold-bg);color:var(--gold)}.t-blue{background:var(--blue-bg);color:var(--blue)}.t-green{background:var(--green-bg);color:var(--green)}.t-red{background:var(--red-bg);color:var(--red)}.t-violet{background:var(--violet-bg);color:var(--violet)}
+.line{font-size:13px;color:var(--ink-2);margin-top:6px;overflow-wrap:anywhere;line-height:1.5}
+.line.pre{white-space:pre-wrap}
+.draft{grid-column:2/4;margin-top:4px;padding:8px 12px;background:var(--violet-bg);border-radius:8px;font-size:12.5px;color:var(--ink);overflow-wrap:anywhere}
+.draft b{color:var(--violet);font-weight:600;margin-right:6px}.draft .conf{font-size:11px;color:var(--muted)}
+.links{display:flex;gap:4px 14px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--muted)}
+.btn{font:500 12px var(--sans);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 11px;cursor:pointer;white-space:nowrap;transition:all .15s}
+.btn:hover{border-color:var(--ink);background:var(--ink);color:var(--panel)}.btn:disabled{opacity:.5;cursor:default}
+.btn.ghost{color:var(--muted)}
+/* compact rows */
+.group{padding-top:4px}.group+.group{border-top:1px solid var(--line-2);margin-top:6px}
+.gh{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0 4px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.gh b{font-weight:600;color:var(--muted)}
+.row{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:10px 10px 10px 14px;margin:0 -10px;border-radius:10px;cursor:pointer;transition:background .15s,opacity .3s}
+.row:hover{background:var(--raise)}.row.gone{opacity:.35;pointer-events:none}
+.row::before{content:"";position:absolute;left:2px;top:13px;width:3px;height:14px;border-radius:3px;background:var(--rail,var(--line))}
+.row .k{font:500 11.5px var(--mono);color:var(--muted);padding-top:2px;white-space:nowrap}a.k:hover{color:var(--blue)}
+.row .tt{font-weight:550;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .ln{grid-column:2/4;font-size:12.5px;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.row .ln .lb{font-weight:600;margin-right:4px}.row .ln .lb.n{color:var(--blue)}.row .ln .lb.x{color:var(--red)}
+.row .rt{font-size:11.5px;color:var(--faint);white-space:nowrap;padding-top:2px;display:flex;gap:6px;align-items:center}
+.row .more{grid-column:2/4;display:none;font-size:12.5px;color:var(--ink-2);line-height:1.55}
+.row.open .tt{white-space:normal}.row.open .ln{-webkit-line-clamp:unset}.row.open .more{display:block}
+.r-gold{--rail:var(--gold)}.r-blue{--rail:var(--blue)}.r-green{--rail:var(--green)}.r-red{--rail:var(--red)}.r-violet{--rail:var(--violet)}.r-line{--rail:var(--line)}
+.showmore{font:500 12px var(--sans);color:var(--muted);background:none;border:0;padding:8px 0 4px;cursor:pointer}.showmore:hover{color:var(--ink)}
+.chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.chip{flex:none;font:500 12px var(--sans);color:var(--ink-2);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 11px;cursor:pointer;display:inline-flex;gap:6px;align-items:center;transition:all .15s}
+.chip:hover{border-color:var(--faint)}.chip.on{background:var(--ink);border-color:var(--ink);color:var(--panel)}.chip small{font-size:10.5px;opacity:.6;font-variant-numeric:tabular-nums}
+/* task rows as columns */
+.thead,.trow{grid-template-columns:72px minmax(0,1.5fr) 96px 96px minmax(0,1.3fr) minmax(0,1.3fr) 44px}
+.thead{display:grid;gap:4px 12px;padding:8px 10px 6px 14px;margin:0 -10px;font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);border-bottom:1px solid var(--line-2)}
+.trow{align-items:center}
+.trow .tt{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
+.trow .c{font-size:12px;line-height:1.4;color:var(--ink-2);min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.trow .c-stage{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.trow .c-age{color:var(--faint);text-align:right;white-space:nowrap}
+.trow .c-why{color:var(--red)}
+.trow .more{grid-column:2/-1}.trow.open .c{display:block;-webkit-line-clamp:unset}
+@container (max-width:760px){
+  .thead{display:none}
+  .trow{grid-template-columns:auto minmax(0,1fr)}
+  .trow .tt{grid-column:2;grid-row:1}.trow .k{grid-row:1}
+  .trow .c{grid-column:1/-1;padding-left:2px}.trow .c:empty{display:none}
+  .trow .c::before{content:attr(data-l);font-weight:600;color:var(--faint);margin-right:6px;font-size:11px}
+  .trow .c-stage{flex-direction:row;flex-wrap:wrap;align-items:center}.trow .c-age{text-align:left}
+  .trow .more{grid-column:1/-1}
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0e1116; --panel: #161b22; --ink: #e6edf3; --muted: #8d96a0; --line: #2a313c; --soft: #1d242d;
-    --accent: #7b93ff; --ok: #51cf66; --warn: #ff922b; --bad: #ff6b6b; --info: #4dabf7; --violet: #9775fa; --shadow: none; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
-header { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); }
-.bar { max-width: 1280px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.brand { font-weight: 700; letter-spacing: -.01em; font-size: 16px; display: flex; align-items: center; gap: 8px; }
-.brand .logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, var(--accent), var(--violet)); }
-.owner { color: var(--muted); }
-.live { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-.dot.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
-nav { max-width: 1280px; margin: 0 auto; padding: 0 20px; display: flex; gap: 4px; overflow-x: auto; }
-nav a { padding: 10px 12px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; font-weight: 500; }
-nav a.active { color: var(--ink); border-color: var(--accent); text-decoration: none; }
-nav .n { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 6px; border-radius: 10px; background: var(--soft); font-size: 12px; text-align: center; }
-main { max-width: 1280px; margin: 0 auto; padding: 20px; }
-.stop { background: var(--bad); color: #fff; padding: 10px 20px; text-align: center; font-weight: 600; }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
-.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); }
-.kpi .v { font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
-.kpi .l { color: var(--muted); font-size: 12px; }
-h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 24px 0 10px; }
-.cards { display: grid; gap: 10px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; }
-.card .meta { color: var(--muted); font-size: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.card .text { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; }
-.card .draft { grid-column: 1 / -1; border-left: 3px solid var(--violet); padding: 6px 10px; background: var(--soft); border-radius: 0 6px 6px 0; white-space: pre-wrap; }
-.actions { display: flex; gap: 6px; align-items: start; }
-button { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
-button:hover { border-color: var(--accent); }
-.tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 10px; text-transform: uppercase; letter-spacing: .04em; color: #fff; }
-.k-ask { background: var(--accent); } .k-bug { background: var(--bad); } .k-alert { background: var(--warn); } .k-mail { background: var(--info); }
-.k-comment { background: var(--violet); } .k-triage { background: #868e96; }
-.board { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 12px; overflow-x: auto; }
-.col { background: var(--soft); border-radius: 10px; padding: 10px; min-height: 120px; }
-.col h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: flex; justify-content: space-between; }
-.task { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 8px; box-shadow: var(--shadow); }
-.task .key { font-weight: 600; font-size: 12px; color: var(--accent); }
-.task .t { margin: 2px 0 6px; }
-.task .s { font-size: 12px; color: var(--muted); }
-.task .stuck { color: var(--bad); }
-table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); }
-th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--soft); }
-tr:last-child td { border-bottom: 0; }
-.r-done { color: var(--ok); } .r-partial { color: var(--warn); } .r-failed { color: var(--bad); } .r-idle { color: var(--muted); }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 0 20px; }
-.timeline { border-left: 2px solid var(--line); margin-left: 6px; padding-left: 18px; }
-.ev { position: relative; padding: 0 0 16px; }
-.ev::before { content: ''; position: absolute; left: -25px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
-.ev .h { font-weight: 600; } .ev .w { color: var(--muted); font-size: 12px; }
-.empty { color: var(--muted); padding: 16px; text-align: center; background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-@media (max-width: 640px) { .bar, nav, main { padding-left: 16px; padding-right: 16px; } .grid2 { grid-template-columns: 1fr; } .board { grid-template-columns: repeat(5, 78vw); } }
+/* pipeline card */
+.pipe{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px 16px 12px;min-width:0}
+.pipe-h{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:10px}
+.pipe-h span+span{text-transform:none;letter-spacing:0;font-weight:500}
+.pipe-l{display:flex;align-items:center;gap:10px}
+.end{flex:none;font:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:center;color:var(--muted);font-size:11px;line-height:1.2}.end b{display:block;font-size:17px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.end.ship b{color:var(--green)}
+.arrow{flex:none;width:14px;height:1px;background:var(--line);position:relative}.arrow::after{content:"";position:absolute;right:-1px;top:-3px;border:3.5px solid transparent;border-left-color:var(--faint)}
+.track{position:relative;flex:1;display:flex;gap:3px;height:12px;min-width:0}
+.seg{position:relative;flex:var(--n) 1 0;min-width:10px;height:100%;border:0;padding:0;border-radius:4px;background:var(--c);cursor:pointer;overflow:hidden}
+.seg::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);transform:translateX(-100%);animation:sweep 3.2s ease-in-out infinite;animation-delay:var(--dl)}
+@keyframes sweep{60%,100%{transform:translateX(100%)}}
+.pipe-k{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:10px;font-size:12px;color:var(--muted)}
+.pipe-k button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.pipe-k button:hover{color:var(--ink)}.pipe-k i{width:8px;height:8px;border-radius:2px;background:var(--c)}.pipe-k b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+/* shipped digest */
+.legend{display:flex;gap:12px;font-size:12px;color:var(--muted);flex-wrap:wrap}.legend i{display:inline-block;width:8px;height:8px;border-radius:50%;border:2px solid var(--c);margin-right:5px;vertical-align:-1px}
+.dayrow{border-top:1px solid var(--line-2)}.dayrow:first-child{border-top:0}
+.dayrow>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:14px 0;color:var(--ink)}
+.dayrow>summary::-webkit-details-marker{display:none}
+.dayrow .dn{font-size:13px;font-weight:600}.dayrow .dn small{font-weight:500;color:var(--muted);margin-left:6px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:22px;max-width:220px;overflow:hidden}.bars i{flex:none;width:6px;border-radius:2px;background:var(--green);opacity:.85;transform-origin:bottom;animation:grow .7s cubic-bezier(.2,.8,.2,1) both}.bars i.run{background:var(--violet)}.bars i.item{background:var(--blue)}
+@keyframes grow{from{transform:scaleY(0)}}
+.keys{grid-column:1/3;display:flex;flex-wrap:wrap;gap:5px}.keys span{font:500 11px var(--mono);color:var(--ink-2);background:var(--line-2);border-radius:6px;padding:1px 6px}.keys em{font-style:normal;font-size:11.5px;color:var(--muted)}
+.dayrow[open]>summary .keys{display:none}
+.dayrow .items{padding:0 0 10px}
+/* health */
+.health{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.hcell{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:var(--raise);border:1px solid var(--line-2);min-width:0}
+.dt{width:8px;height:8px;border-radius:50%;flex:none;background:var(--faint)}.dt.ok{background:var(--green)}.dt.bad{background:var(--red);box-shadow:0 0 0 3px var(--red-bg)}.dt.warn{background:var(--gold)}
+.hcell .nm{font:500 12px var(--mono);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:6px;align-items:center}
+.hcell .wh{font-size:11.5px;color:var(--muted)}.hcell .sm{font-size:11.5px;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px;overflow-wrap:anywhere}
+.st{font:600 10px var(--sans);padding:0 6px;border-radius:999px;text-transform:uppercase;letter-spacing:.04em}.st.running{background:var(--blue-bg);color:var(--blue)}.st.queued{background:var(--gold-bg);color:var(--gold)}.st.off{background:var(--line-2);color:var(--muted)}
+.strip{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0 4px}.strip i{width:14px;height:22px;border-radius:4px;background:var(--line);cursor:help;transition:transform .15s}.strip i:hover{transform:scaleY(1.15)}
+.strip i.ok{background:var(--green)}.strip i.bad{background:var(--red)}.strip i.warn{background:var(--gold)}
+.kpi-row{display:flex;gap:6px 18px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}.kpi-row b{color:var(--ink);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);padding:10px 12px 8px 0;border-bottom:1px solid var(--line-2);white-space:nowrap}
+td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line-2);vertical-align:top;color:var(--ink-2);overflow-wrap:anywhere}tr:last-child td{border-bottom:0}
+td.mono{font:12px var(--mono);color:var(--ink);white-space:nowrap}
+.tbl{overflow-x:auto}
+.src{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:10px 20px 12px;border-top:1px solid var(--line-2);font-size:11px;color:var(--faint);background:var(--raise)}
+.src::before{content:"Source";font-weight:600;letter-spacing:.08em;text-transform:uppercase;font-size:10px;color:var(--faint);margin-right:2px}
+.src span{display:inline-flex;gap:5px;align-items:center}.src code{font-size:10.5px;background:var(--line-2);color:var(--ink-2);padding:1px 6px;border-radius:5px}
+/* effectiveness */
+.ef-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+.ef-kpi{padding:16px 20px;border-left:1px solid var(--line-2);min-width:0}.ef-kpi:first-child{border-left:0}
+.ef-kpi small{display:block;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.ef-kpi b{display:block;font-size:26px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--ink);margin-top:2px}
+.ef-kpi span{font-size:12px;color:var(--muted)}
+.ef-seg{display:flex;gap:2px;height:14px;border-radius:4px;overflow:hidden;background:var(--line-2);min-width:60px}
+.ef-seg i{display:block;height:100%;min-width:3px}
+.o-moved{background:var(--green)}.o-partial{background:var(--blue)}.o-noop{background:var(--faint)}.o-harm{background:var(--red)}
+.ef-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}.ef-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.ef-t th.n,.ef-t td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.ef-t td{vertical-align:middle}.ef-t td.nm{font-weight:500;color:var(--ink);white-space:nowrap}.ef-t td.bar{width:34%;min-width:90px}
+.ef-days{display:grid;grid-template-columns:repeat(var(--cols,7),minmax(0,1fr));gap:8px;align-items:end;height:150px;padding-top:8px}
+.ef-day{display:flex;flex-direction:column;justify-content:flex-end;gap:2px;height:100%;min-width:0}
+.ef-day i{display:block;min-height:2px}.ef-day i:first-of-type{border-radius:4px 4px 0 0}
+.ef-day em{font-style:normal;font-size:11px;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums}.ef-day .none{flex:1;border-bottom:1px dashed var(--line)}
+.ef-dl{display:grid;grid-template-columns:repeat(var(--cols,7),minmax(0,1fr));gap:8px;font-size:11px;color:var(--faint);text-align:center;margin-top:6px;border-top:1px solid var(--line);padding-top:6px}
+.ef-cause{display:grid;grid-template-columns:130px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px;padding:7px 0;border-bottom:1px solid var(--line-2)}.ef-cause:last-child{border-bottom:0}
+.ef-cause .b{height:10px;border-radius:0 4px 4px 0;background:var(--gold);min-width:3px}.ef-cause span:last-child{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ef-note{font-size:12.5px;color:var(--muted);margin:10px 0 2px;line-height:1.5}
+.v-better{background:var(--green-bg);color:var(--green)}.v-worse{background:var(--red-bg);color:var(--red)}.v-mixed{background:var(--gold-bg);color:var(--gold)}
+/* agents flow */
+.af-rule{border:1px solid var(--line);border-left:3px solid var(--violet);background:var(--panel);border-radius:var(--r);padding:14px 18px;box-shadow:var(--shadow)}
+.af-rule small{display:block;font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--violet);margin-bottom:4px}
+.af-rule p{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--ink)}
+.af-key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted)}.af-key span{display:inline-flex;align-items:center;gap:6px}
+.af-pipe{display:grid;grid-template-columns:repeat(var(--cols,7),minmax(0,1fr));gap:22px}
+.af-stage{position:relative;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:12px 10px 10px;display:flex;flex-direction:column;gap:8px}
+.af-stage.qa{border-color:color-mix(in srgb,var(--violet) 45%,var(--line))}
+.af-stage.af-next::after{content:"→";position:absolute;right:-20px;top:9px;width:18px;text-align:center;color:var(--faint);font-size:15px;line-height:1.2}
+.af-stage h4{margin:0;font-size:13px;font-weight:600;letter-spacing:-.01em;display:flex;align-items:center;gap:7px}
+.af-stage h4 span{flex:none;width:18px;height:18px;border-radius:50%;background:var(--line-2);color:var(--muted);font-size:10.5px;display:grid;place-items:center}
+.af-what{margin:0;font-size:11.5px;line-height:1.4;color:var(--muted)}
+.af-ch{display:flex;flex-wrap:wrap;gap:4px}.af-chin{font-size:10px;color:var(--faint);text-align:center;letter-spacing:.04em}
+.af-chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid color-mix(in srgb,var(--c) 35%,var(--line));background:color-mix(in srgb,var(--c) 10%,transparent);color:var(--ink-2)}
+.af-chip i{width:6px;height:6px;border-radius:50%;background:var(--c)}.af-chip small{color:var(--muted);font-size:10px}
+.af-node{border:1px solid var(--line);border-left:3px solid var(--kc,var(--line));border-radius:10px;background:var(--raise);padding:8px 9px;font-size:12px;line-height:1.4;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
+.af-node.k-reviewer{--kc:var(--violet)}.af-node.k-manager{--kc:var(--gold)}.af-node.bad{--kc:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--line))}.af-node.off{opacity:.55}
+.af-nh{display:flex;align-items:center;gap:6px;min-width:0}.af-nh b{flex:1;min-width:0;font-weight:600;color:var(--ink)}
+.af-dot{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--faint);opacity:.45}
+.af-dot.running{background:var(--blue);opacity:1;box-shadow:0 0 0 3px var(--blue-bg);animation:pulse 1.6s infinite}.af-dot.queued{background:var(--gold);opacity:1}
+.af-model{flex:none;font:500 10px var(--mono);color:var(--muted);background:var(--line-2);border-radius:5px;padding:1px 5px}
+.af-role{color:var(--muted)}.af-job{color:var(--ink-2)}.af-job code{font:500 11px var(--mono);color:var(--blue)}
+.af-job small{display:block;font-size:11px;color:var(--gold)}.af-lastr{font-size:11.5px;color:var(--muted)}.af-lastr b{font-weight:600}
+.af-r-done{color:var(--green)}.af-r-failed{color:var(--red)}.af-r-partial{color:var(--gold)}
+.af-qa{font-size:10.5px;color:var(--violet)}.af-none{font-size:11.5px;color:var(--faint);text-align:center;padding:6px 0}
+.af-ret{grid-column:1/-1;display:grid;grid-template-columns:repeat(var(--cols,7),minmax(0,1fr));margin:-10px -11px 0;height:30px}
+.af-ret>div{position:relative}.af-ret i{position:absolute;left:calc(50% - 1px);top:3px;bottom:0;border-left:1.5px dashed var(--gold)}
+.af-ret b{position:absolute;left:50%;top:-6px;transform:translateX(-50%);font-size:9px;line-height:1;color:var(--gold)}
+.af-ret em{position:absolute;left:calc(50% + 7px);top:6px;font:600 10px var(--sans);color:var(--red)}
+.af-ret .hl,.af-ret .hr{position:absolute;bottom:0;border-bottom:1.5px dashed var(--gold)}.af-ret .hl{left:0;right:50%}.af-ret .hr{left:50%;right:0}
+.af-retl{grid-column:1/-1;justify-self:center;margin-top:-12px;font-size:12px;font-weight:500;color:var(--gold);background:var(--gold-bg);border:1px dashed color-mix(in srgb,var(--gold) 55%,transparent);border-radius:999px;padding:4px 12px;text-align:center}
+.af-big{font-size:28px;font-weight:600;letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums}
+.af-li{padding:8px 0;border-top:1px solid var(--line-2);font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}.af-li:first-child{border-top:0}
+.af-li code{font:500 11px var(--mono);background:var(--line-2);border-radius:5px;padding:1px 6px;margin-right:6px;text-transform:uppercase}
+@media (max-width:1180px){.top-row,.cols{grid-template-columns:minmax(0,1fr)}.af-pipe{grid-template-columns:repeat(3,minmax(0,1fr))}.af-ret{display:none}.af-retl{margin-top:0}.af-stage:nth-child(3n).af-next::after{content:"↓";right:calc(50% - 9px);top:auto;bottom:-21px}}
+@media (max-width:640px){.src span{display:block}.src{padding:10px 16px}html{scroll-padding-top:150px}body{font-size:15px}.actions{display:contents}.brand{flex:1;min-width:0}.search{order:3;flex:1 1 100%}.search input{width:100%;font-size:16px}.live,.icon-btn{order:2}.search kbd{display:none}.bar{row-gap:12px}
+main{padding-top:20px;gap:18px}.ph{padding:14px 16px 10px}.pb{padding:2px 16px 8px}.pipe{padding:12px}.end b{font-size:15px}
+.row:not(.trow){grid-template-columns:minmax(0,1fr)}.row:not(.trow)>*,.draft{grid-column:1}.row:not(.trow) .tt{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.row:not(.trow) .ln{order:1}.row:not(.trow) .rt{order:2;flex-wrap:wrap;margin-top:2px}.draft{order:3}.row:not(.trow) .more{order:4}
+.af-pipe{grid-template-columns:minmax(0,1fr)}.af-stage.af-next::after{content:"↓";right:calc(50% - 9px);top:auto;bottom:-21px}
+.ef-t td.bar,.ef-t th.bar{display:none}.ef-cause{grid-template-columns:100px minmax(0,1fr) auto}.ef-kpi{padding:12px 14px}.ef-kpi b{font-size:22px}.bars{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<div id="stop" class="stop" hidden>STOP is on: no agent starts until workspace/STOP is removed.</div>
-<header>
+<div id="stop" class="stopbar" hidden>STOP is on: no agent starts until workspace/STOP is removed.</div>
+<header class="top"><div class="top-in">
   <div class="bar">
-    <div class="brand"><span class="logo"></span>agent-hq</div>
-    <div class="owner" id="owner"></div>
-    <div class="live"><span class="dot" id="dot"></span><span id="when">connecting…</span></div>
+    <div class="brand">
+      <span class="mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 32 32"><path d="M9 22V10h3v5h8v-5h3v12h-3v-5h-8v5z" fill="#fff"/></svg></span>
+      <div style="min-width:0"><h1>agent-hq</h1><p id="sub">connecting…</p></div>
+    </div>
+    <div class="actions">
+      <label class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="Filter by key, agent, text" aria-label="Filter"><kbd>/</kbd></label>
+      <span class="live" id="live"><i></i><span>connecting</span></span>
+      <button class="icon-btn" id="refresh" title="Reload the snapshot now" aria-label="Refresh"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button>
+    </div>
   </div>
-  <nav id="tabs">
-    <a href="#needs" data-tab="needs">Needs you<span class="n" id="n-needs">0</span></a>
-    <a href="#tasks" data-tab="tasks">Tasks<span class="n" id="n-tasks">0</span></a>
-    <a href="#agents" data-tab="agents">Agents<span class="n" id="n-agents">0</span></a>
-    <a href="#activity" data-tab="activity">Activity</a>
+  <nav class="nav" id="nav" aria-label="View">
+    <button data-view="overview">Overview</button>
+    <button data-view="needs">Needs you <b id="n-needs">–</b></button>
+    <button data-view="tasks">Open tasks <b id="n-tasks">–</b></button>
+    <button data-view="shipped">Shipped <b id="n-shipped">–</b></button>
+    <button data-view="health">Agent health <b id="n-health">–</b></button>
+    <button data-view="flow">Agents flow</button>
+    <button data-view="effect">Effectiveness <b id="n-effect">–</b></button>
   </nav>
-</header>
-<main id="view"></main>
+</div></header>
+<main id="app"><div class="skeleton"></div><div class="skeleton"></div></main>
 <script>
+// Every value from the snapshot is escaped (esc) before it reaches innerHTML; rich() escapes first, then adds links and @names.
+const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ago = (iso) => { if (!iso) return ''; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
-const tags = (s) => esc(s).replace(/&lt;@([^&|]+)&gt;/g, (m, id) => `<b>@${esc(snap?.names?.[id] ?? id)}</b>`);
-const link = (url, text) => url && /^https?:\/\//.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
-let snap = null;
-let tab = location.hash.slice(1) || 'needs';
+const shortUrl = (u) => { const m = u.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/); if (m) return `${m[1]}#${m[2]}`; const s = u.replace(/^https?:\/\/(www\.)?/, ''); return s.length > 48 ? `${s.slice(0, 46)}…` : s; };
+const linkify = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/https?:\/\/[^\s<)\]]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${shortUrl(u)}</a>`);
+// <@id> -> @Name from snapshot.names
+const mention = (h) => h.replace(/&lt;@([^&|\s]+)&gt;/g, (m, id) => `<b class="at">@${esc(S?.names?.[id] ?? id)}</b>`);
+// Chat mrkdwn: <url|label> and <url> become links, the rest is escaped.
+const rich = (s) => mention(String(s ?? '').split(/<(https?:\/\/[^|>\s]+)(?:\|([^>]+))?>/).map((p, i, a) => i % 3 === 0 ? linkify(p) : i % 3 === 1 ? `<a href="${esc(p)}" target="_blank" rel="noopener">${esc(a[i + 1] || shortUrl(p))}</a>` : '').join(''));
+const txt = (s) => mention(esc(s));
+const safeUrl = (u) => typeof u === 'string' && /^https?:\/\//.test(u);
+const ms = (t) => typeof t === 'number' ? t : Date.parse(t);
+const ago = (t) => { const s = Math.max(0, (Date.now() - ms(t)) / 1000); if (!Number.isFinite(s)) return ''; if (s < 60) return 'now'; if (s < 3600) return `${Math.round(s / 60)}m`; if (s < 86400) return `${Math.round(s / 3600)}h`; return `${Math.round(s / 86400)}d`; };
+const agoTxt = (t) => { const a = ago(t); return !a ? '' : a === 'now' ? 'just now' : `${a} ago`; };
+const hm = (t) => new Date(ms(t)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+const pad = (n) => String(n).padStart(2, '0');
+const dkey = (t) => { const d = new Date(ms(t)); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const dname = (k) => { const d = new Date(`${k}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }); return k === dkey(Date.now()) ? `Today <small>${d}</small>` : k === dkey(Date.now() - 864e5) ? `Yesterday <small>${d}</small>` : esc(d); };
+const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const kTok = (n) => n == null ? '–' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+const pct = (x) => x == null ? '–' : `${Math.round(x)}%`;
 
-function needs(s) {
-  const kp = [
-    ['Needs you', s.needs.length], ['Open tasks', s.tasks.filter((t) => t.stage !== 'done').length],
-    ['Open alerts', s.alerts.length], ['Agent runs (latest 40)', s.status.runs.length], ['Redo items', s.redo.length],
-  ].map(([l, v]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${esc(l)}</div></div>`).join('');
-  const cards = s.needs.map((i) => `
-    <div class="card">
-      <div class="meta"><span class="tag k-${esc(i.kind)}">${esc(i.kind)}</span><b>${esc(i.who ?? '')}</b><span>${esc(i.reason ?? '')}</span><span>· ${ago(i.at)}</span>${i.link ? `<span>· ${link(i.link, 'open')}</span>` : ''}<span class="mono">#${i.id}</span></div>
-      <div class="actions"><button data-act="done" data-id="${i.id}">Done</button><button data-act="dismiss" data-id="${i.id}">Dismiss</button></div>
-      <div class="text">${tags(i.summary)}</div>
-      ${i.draft ? `<div class="draft"><b>Draft reply</b> (confidence ${esc(i.confidence ?? '?')}): ${tags(i.draft)}</div>` : ''}
-    </div>`).join('');
-  return `<div class="kpis">${kp}</div><h2>Waiting on ${esc(s.owner)}</h2><div class="cards">${cards || '<div class="empty">Nothing needs you. The agents have it.</div>'}</div>`;
+const VIEWS = ['overview', 'needs', 'tasks', 'shipped', 'health', 'flow', 'effect'];
+const STORE = 'agent-hq-board';
+const ALIAS = { report: 'health', done: 'shipped', effectiveness: 'effect', all: 'overview' };
+const fromHash = () => { let h = location.hash.slice(1); try { h = decodeURIComponent(h); } catch { /* raw */ } h = h.toLowerCase(); return VIEWS.includes(h) ? h : ALIAS[h] ?? null; };
+const F = (() => { let f = {}; try { f = JSON.parse(localStorage.getItem(STORE) || '{}'); } catch { /* no storage */ } const h = fromHash(); return { view: h ? h : VIEWS.includes(f.view) ? f.view : 'overview', days: [1, 3, 7].includes(f.days) ? f.days : 7, stage: null }; })();
+const saveF = () => { try { localStorage.setItem(STORE, JSON.stringify({ view: F.view, days: F.days })); } catch { /* no storage */ } };
+
+let S = null, q = '', gotAt = 0, changedAt = 0, lastBody = '', lastBeat = 0;
+const expanded = new Set(), showAll = new Set(), openDays = new Set([dkey(Date.now())]), gone = new Set();
+
+// ---------- building blocks ----------
+function row({ id, key, link, title, line = '', label = '', labelCls = '', rail = 'line', right = '', more = '', extra = '' }) {
+  const k = key == null ? '<span class="k"></span>' : safeUrl(link) ? `<a class="k" href="${esc(link)}" target="_blank" rel="noopener">${esc(key)}</a>` : `<span class="k">${esc(key)}</span>`;
+  return `<div class="row r-${rail}${expanded.has(id) ? ' open' : ''}" data-row="${esc(id)}">${k}<div class="tt">${txt(title)}</div><div class="rt">${right}</div>${line ? `<div class="ln">${label ? `<span class="lb ${labelCls}">${label}</span>` : ''}${rich(line)}</div>` : ''}${extra}<div class="more">${more}</div></div>`;
+}
+function group(id, title, rows, limit = 4, head = '') {
+  if (!rows.length) return '';
+  const vis = showAll.has(id) || q ? rows : rows.slice(0, limit);
+  return `<div class="group"><div class="gh"><span>${esc(title)}</span><b>${rows.length}</b></div>${head}${vis.join('')}${rows.length > vis.length ? `<button class="showmore" data-more="${esc(id)}">Show ${rows.length - vis.length} more</button>` : ''}</div>`;
+}
+const panel = (title, count, hint, body, attrs = '') => `<section class="panel"${attrs}><div class="ph"><h3>${title}${count != null ? ` <span class="count">${count}</span>` : ''}</h3>${hint ? `<span class="hint">${hint}</span>` : ''}</div><div class="pb">${body}</div></section>`;
+const empty = (t) => `<div class="empty">${esc(t)}</div>`;
+
+const STAGE = { todo: ['To do', 'line', 'var(--faint)'], doing: ['In progress', 'blue', 'var(--blue)'], review: ['In review', 'violet', 'var(--violet)'], blocked: ['Blocked', 'red', 'var(--red)'], done: ['Done', 'green', 'var(--green)'] };
+const stageTag = (s) => { const [l, tone] = STAGE[s] ?? [s, 'line']; return `<span class="tag${tone === 'line' ? '' : ` t-${tone}`}">${esc(l)}</span>`; };
+const KIND = { ask: ['Asks', 'gold'], bug: ['Bug reports', 'red'], alert: ['Alerts', 'red'], comment: ['Comments', 'violet'], mail: ['Mail', 'blue'], triage: ['Triage', 'line'] };
+const kindTone = (k) => KIND[k]?.[1] ?? 'line';
+const conf = (c) => c == null || c === '' ? '?' : typeof c === 'number' && c <= 1 ? `${Math.round(c * 100)}%` : String(c);
+const res = (r) => r === 'failed' ? 'bad' : r === 'done' ? 'ok' : r === 'partial' ? 'warn' : 'idle';
+
+function needRow(i) {
+  const first = String(i.summary ?? '').split('\n')[0];
+  const rest = String(i.summary ?? '').slice(first.length).trim();
+  const tone = kindTone(i.kind);
+  const busy = gone.has(String(i.id));
+  return row({ id: `n:${i.id}`, key: `#${i.id}`, link: i.link, title: `${i.who ? `${i.who}: ` : ''}${first}`, line: rest || i.reason || '', rail: tone === 'line' ? 'gold' : tone,
+    right: `<span class="tag${tone === 'line' ? '' : ` t-${tone}`}">${esc(i.kind)}</span><span class="ago">${esc(ago(i.at))}</span><button class="btn act" data-act="done" data-id="${esc(i.id)}"${busy ? ' disabled' : ''}>Done</button><button class="btn ghost act" data-act="dismiss" data-id="${esc(i.id)}"${busy ? ' disabled' : ''}>Dismiss</button>`,
+    extra: i.draft ? `<div class="draft"><b>Draft reply</b><span class="conf">confidence ${esc(conf(i.confidence))}</span><div>${rich(i.draft)}</div></div>` : '',
+    more: `<div class="line pre">${rich(i.summary)}</div>${i.reason ? `<div class="line"><b>Why you:</b> ${esc(i.reason)}</div>` : ''}${i.note ? `<div class="line"><b>Note:</b> ${rich(i.note)}</div>` : ''}<div class="links">${safeUrl(i.link) ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Open in ${esc(i.source ?? 'source')}</a>` : ''}${i.channel ? `<span>${esc(i.channel)}</span>` : ''}<span>${esc(i.role ?? '')}</span><span>${esc(i.status)}</span><span>${i.at ? esc(new Date(ms(i.at)).toLocaleString()) : ''}</span></div>` });
+}
+const TASK_HEAD = '<div class="thead"><span>Key</span><span>Task</span><span>Stage</span><span>Owner</span><span>Stuck</span><span>Next</span><span>Age</span></div>';
+function taskRow(t) {
+  const id = `t:${t.key}`;
+  const cell = (label, inner, cls = '') => `<div class="c ${cls}" data-l="${label}">${inner}</div>`;
+  const a = ago(t.mtime);
+  const k = safeUrl(t.link) ? `<a class="k" href="${esc(t.link)}" target="_blank" rel="noopener">${esc(t.key)}</a>` : `<span class="k">${esc(t.key)}</span>`;
+  const more = `${(t.done ?? []).slice(0, 4).map((l) => `<div class="line">${rich(l)}</div>`).join('')}<div class="links">${safeUrl(t.link) ? `<a href="${esc(t.link)}" target="_blank" rel="noopener">${esc(shortUrl(t.link))}</a>` : ''}<span>status: ${esc(t.status)}</span></div>`;
+  return `<div class="row trow r-${STAGE[t.stage]?.[1] ?? 'line'}${expanded.has(id) ? ' open' : ''}" data-row="${esc(id)}">${k}<div class="tt">${txt(t.title)}</div>`
+    + cell('Stage', stageTag(t.stage), 'c-stage') + cell('Owner', esc(t.owner || '—'))
+    + cell('Stuck', t.stuck ? rich(t.stuck) : '', 'c-why') + cell('Next', t.next ? rich(t.next) : '')
+    + cell('Age', a === 'now' ? 'today' : esc(a), 'c-age') + `<div class="more">${more}</div></div>`;
+}
+const redoRow = (r) => row({ id: `rd:${r.id}`, key: r.id, title: r.what, rail: 'gold', right: `<span class="tag t-gold">→ ${esc(r.to)}</span>`, more: `<div class="line">${rich(r.what)}</div><div class="links"><span>sent back to ${esc(r.to)}</span><span>${esc(r.status)}</span></div>` });
+
+// ---------- derived numbers ----------
+function derive(s) {
+  const blocked = s.tasks.filter((t) => t.stage === 'blocked');
+  const open = s.tasks.filter((t) => t.stage !== 'done');
+  const since = Date.now() - F.days * 864e5;
+  const shippedF = s.shipped.filter((e) => ms(e.at) >= since);
+  const failed24 = (s.status.runs ?? []).filter((r) => r.result === 'failed' && Date.now() - ms(r.ended) < 864e5).length;
+  return { blocked, open, shippedF, failed24, need: s.needs.length + blocked.length, moving: open.filter((t) => t.stage !== 'todo').length };
 }
 
-function tasks(s) {
-  const cols = ['todo', 'doing', 'review', 'blocked', 'done'];
-  return `<div class="board">${cols.map((c) => {
-    const ts = s.tasks.filter((t) => t.stage === c);
-    return `<div class="col"><h3><span>${c}</span><span>${ts.length}</span></h3>${ts.map((t) => `
-      <div class="task"><div class="key">${link(t.link, t.key)}</div><div class="t">${esc(t.title)}</div>
-      ${t.owner ? `<div class="s">owner: ${esc(t.owner)}</div>` : ''}
-      ${t.next ? `<div class="s">next: ${esc(t.next)}</div>` : ''}
-      ${t.stuck ? `<div class="s stuck">stuck: ${esc(t.stuck)}</div>` : ''}
-      ${t.done[0] ? `<div class="s">last: ${esc(t.done[0])}</div>` : ''}</div>`).join('')}</div>`;
-  }).join('')}</div>`;
+// ---------- views ----------
+function pipeHtml(p) {
+  const mid = ['doing', 'review', 'blocked', 'done'];
+  const segs = mid.map((id, i) => p[id] ? `<button class="seg" style="--n:${Number(p[id]) || 0};--c:${STAGE[id][2]};--dl:${i * 0.4}s" data-stage="${id}" title="${esc(`${STAGE[id][0]}: ${p[id]}`)}" aria-label="${esc(`${STAGE[id][0]} ${p[id]}`)}"></button>` : '').join('');
+  const keyRow = mid.map((id) => `<button data-stage="${id}"><i style="--c:${STAGE[id][2]}"></i>${STAGE[id][0]} <b>${Number(p[id]) || 0}</b></button>`).join('');
+  return `<section class="pipe" aria-label="Pipeline"><div class="pipe-h"><span>Pipeline</span><span>tap a stage</span></div>
+    <div class="pipe-l"><button class="end" data-stage="todo"><b data-count="todo">${Number(p.todo) || 0}</b>to do</button><span class="arrow"></span><div class="track">${segs || '<span class="muted" style="font-size:12px">nothing moving</span>'}</div><span class="arrow"></span><button class="end ship" data-go="shipped"><b data-count="shipped">${Number(p.shipped) || 0}</b>shipped · 7d</button></div>
+    <div class="pipe-k">${keyRow}</div></section>`;
 }
+function hero(s, d) {
+  const agents = s.redo.length;
+  return `<section class="hero"><h2>${greet()}, ${esc(s.owner)}. ${d.need ? `<em>${plural(d.need, 'thing needs', 'things need')} you.</em>` : 'Nothing needs you.'}${agents ? ` <small>${agents} more with the agents.</small>` : ''}</h2>
+    <p>${s.needs.length} in the inbox · ${d.blocked.length} blocked · ${d.moving} moving · ${d.shippedF.length} shipped ${F.days === 1 ? 'today' : `in ${F.days} days`} · ${plural(d.failed24, 'failed run')} in 24 h</p></section>`;
+}
+function shippedDays(list, idp) {
+  const days = new Map();
+  for (const e of list) { const k = dkey(e.at); if (!days.has(k)) days.set(k, []); days.get(k).push(e); }
+  const maxDay = Math.max(1, ...[...days.values()].map((v) => v.length));
+  return [...days.entries()].map(([k, evs]) => {
+    const keys = [...new Set(evs.map((e) => e.key))];
+    const bars = evs.slice(0, 30).map((e, i) => `<i class="${esc(e.kind)}" style="height:${10 + Math.round(12 * evs.length / maxDay)}px;animation-delay:${i * 18}ms"></i>`).join('');
+    const items = evs.map((e, i) => row({ id: `${idp}:${k}:${i}`, key: e.key, title: e.title || e.text, line: e.kind === 'task' ? e.text : '', rail: e.kind === 'run' ? 'violet' : e.kind === 'item' ? 'blue' : 'green', right: `<span class="tag">${esc(e.kind)}</span><span>${esc(hm(e.at))}</span>`, more: e.text && e.kind !== 'task' ? `<div class="line">${rich(e.text)}</div>` : '' })).join('');
+    const open = openDays.has(k) || q;
+    return `<details class="dayrow" data-day="${k}"${open ? ' open' : ''}><summary><span class="dn">${dname(k)} <small>${plural(evs.length, 'item')} · ${keys.length} keys</small></span><span class="bars">${bars}</span><span class="keys">${keys.slice(0, 10).map((x) => `<span>${esc(x)}</span>`).join('')}${keys.length > 10 ? `<em>+${keys.length - 10}</em>` : ''}</span></summary><div class="items">${items}</div></details>`;
+  }).join('');
+}
+const SHIP_LEGEND = '<span class="legend"><span><i style="--c:var(--green)"></i>task</span><span><i style="--c:var(--violet)"></i>agent run</span><span><i style="--c:var(--blue)"></i>item closed</span></span>';
+const dayChips = () => `<span class="chips">${[1, 3, 7].map((n) => `<button class="chip${F.days === n ? ' on' : ''}" data-days="${n}">${n === 1 ? 'Today' : `${n} days`}</button>`).join('')}</span>`;
 
-function agents(s) {
+function vOverview(s, d) {
+  const needRows = s.needs.map(needRow);
+  const body = group('ov-n', 'Inbox', needRows, 5) + group('ov-b', 'Blocked tasks', d.blocked.map(taskRow), 3) + group('ov-r', 'With the agents (not counted)', s.redo.map(redoRow), 2);
+  return `<div class="top-row">${hero(s, d)}${pipeHtml(s.pipeline)}</div>
+  <div class="cols">
+    ${panel('Needs you', d.need, 'Tap a row for detail', body || empty('Nothing waits on you. The agents have it.'))}
+    <section class="panel"><div class="ph"><h3>Shipped <span class="count">${d.shippedF.length} ${F.days === 1 ? 'today' : `in ${F.days} days`}</span></h3>${dayChips()}</div><div class="pb">${shippedDays(d.shippedF.slice(0, 60), 'ov-d') || empty('Nothing in this range.')}</div></section>
+  </div>`;
+}
+function vNeeds(s, d) {
+  const byKind = new Map();
+  for (const i of s.needs) { if (!byKind.has(i.kind)) byKind.set(i.kind, []); byKind.get(i.kind).push(i); }
+  const order = [...byKind.keys()].sort((a, b) => Object.keys(KIND).indexOf(a) - Object.keys(KIND).indexOf(b));
+  const groups = order.map((k) => group(`nk:${k}`, KIND[k]?.[0] ?? k, byKind.get(k).map(needRow), 6)).join('');
+  return `<div class="section-title"><h2>Needs you</h2><p>Items that wait on ${esc(s.owner)}: a drafted reply waits for your send; Done or Dismiss closes the item.</p></div>
+  <div class="cols">
+    ${panel('Inbox', s.needs.length, 'grouped by kind · newest first', groups || empty('Nothing in the inbox.'))}
+    <div class="stack">
+      ${panel('Blocked tasks', d.blocked.length, 'stuck until someone decides', group('nb', 'Blocked', d.blocked.map(taskRow), 6, TASK_HEAD) || empty('No blocked task.'))}
+      ${panel('With the agents', s.redo.length, 'redo items, not counted', group('nr', 'Sent back by the reviewer', s.redo.map(redoRow), 6) || empty('No open redo item.'))}
+    </div>
+  </div>`;
+}
+function vTasks(s) {
+  const order = { blocked: 0, review: 1, doing: 2, todo: 3, done: 4 };
+  const counts = Object.fromEntries(Object.keys(STAGE).map((k) => [k, s.tasks.filter((t) => t.stage === k).length]));
+  const list = s.tasks.filter((t) => F.stage ? t.stage === F.stage : t.stage !== 'done').sort((a, b) => (order[a.stage] ?? 9) - (order[b.stage] ?? 9) || b.mtime - a.mtime);
+  const chips = `<span class="chips"><button class="chip${!F.stage ? ' on' : ''}" data-stage="">Open <small>${s.tasks.length - counts.done}</small></button>${Object.keys(STAGE).map((k) => `<button class="chip${F.stage === k ? ' on' : ''}" data-stage="${k}">${STAGE[k][0]} <small>${counts[k]}</small></button>`).join('')}</span>`;
+  return `<div class="top-row">${hero(s, derive(s))}${pipeHtml(s.pipeline)}</div>
+  <section class="panel"><div class="ph"><h3>${F.stage ? esc(STAGE[F.stage][0]) : 'Open tasks'} <span class="count">${list.length}</span></h3>${chips}</div><div class="pb">${group('tk', F.stage ? 'Tasks' : 'Blocked first, then review, in progress, to do', list.map(taskRow), 25, TASK_HEAD) || empty('Nothing here.')}</div></section>`;
+}
+function vShipped(s, d) {
+  return `<div class="section-title"><h2>Shipped</h2><p>Task Done lines, finished agent runs and closed inbox items, newest first.</p></div>
+  <section class="panel"><div class="ph"><h3>Timeline <span class="count">${d.shippedF.length} ${F.days === 1 ? 'today' : `in ${F.days} days`}</span></h3>${SHIP_LEGEND}${dayChips()}</div><div class="pb">${shippedDays(d.shippedF, 'sh') || empty('Nothing in this range.')}</div></section>`;
+}
+const SRC = {
+  agents: [['Agents', 'hq.config.json · agents'], ['Runs', 'store · runs'], ['Reports', 'workspace/runs/<agent>/*.md']],
+  follow: [['Redo', 'workspace/redo.md'], ['Lessons', 'workspace/lessons.md']],
+  sources: [['Sync state', 'store · sources'], ['Alerts', 'store · alerts']],
+};
+const srcHtml = (k) => `<div class="src">${SRC[k].map(([l, f]) => `<span>${esc(l)} <code>${esc(f)}</code></span>`).join('')}</div>`;
+function vHealth(s, d) {
   const st = s.status;
-  const rows = st.agents.map((a) => `<tr><td><b>${esc(a.id)}</b></td><td>${esc(a.kind)}</td><td>${esc(a.roles.join(', ') || '—')}</td><td>${esc(a.reviewedBy ?? '—')}</td>
-    <td>${a.last ? `<span class="r-${esc(a.last.result)}">${esc(a.last.result)}</span> · ${ago(a.last.ended)}` : '—'}</td></tr>`).join('');
-  const src = st.sources.map((x) => `<tr><td>${esc(x.id)}</td><td>${x.fails ? `<span class="r-failed">failing ×${x.fails}</span>` : '<span class="r-done">ok</span>'}</td><td>${ago(x.last_ok)}</td><td class="mono">${esc(x.fails ? x.last_error : '')}</td></tr>`).join('');
-  const jobs = st.jobs.map((j) => `<tr><td>${esc(j.agent)}</td><td>${esc(j.status)}</td><td>${esc(j.reason)}</td><td>${ago(j.started ?? j.created)}</td></tr>`).join('');
-  const claims = st.claims.map((c) => `<tr><td class="mono">${esc(c.key)}</td><td>${esc(c.owner)}</td><td>${esc(c.what)}</td></tr>`).join('');
-  const table = (head, body, empty) => body ? `<table><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr>${body}</table>` : `<div class="empty">${empty}</div>`;
-  return `${st.limitUntil && Date.parse(st.limitUntil) > Date.now() ? `<div class="empty r-failed">Usage limit: no session starts until ${esc(st.limitUntil)}</div>` : ''}
-    <h2>Agents</h2>${table(['Agent', 'Kind', 'Roles', 'Reviewed by', 'Last run'], rows, 'No agents in hq.config.json')}
-    <div class="grid2"><div><h2>Queue</h2>${table(['Agent', 'Status', 'Why', 'Since'], jobs, 'Nothing queued or running')}</div>
-    <div><h2>Claims</h2>${table(['Key', 'Owner', 'What'], claims, 'No claims')}</div></div>
-    <div class="grid2"><div><h2>Sources</h2>${table(['Source', 'Health', 'Last sync', 'Error'], src, 'No adapter synced yet')}</div>
-    <div><h2>Redo queue</h2>${s.redo.length ? `<div class="cards">${s.redo.map((r) => `<div class="card"><div class="meta"><b>${esc(r.id)}</b> → ${esc(r.to)}</div><div class="text">${esc(r.what)}</div></div>`).join('')}</div>` : '<div class="empty">No redo items</div>'}
-    <h2>Latest lessons</h2>${s.lessons.length ? `<div class="cards">${s.lessons.map((l) => `<div class="card"><div class="text">${esc(l.slice(2))}</div></div>`).join('')}</div>` : '<div class="empty">No lessons yet</div>'}</div></div>`;
+  const cells = s.agents.map((a) => `<div class="hcell" title="${esc(`${a.id}: ${a.describe ?? ''} · ${a.schedule ?? ''}${a.last?.summary ? `\nlast: ${a.last.summary}` : ''}`)}"><span class="dt ${a.last ? res(a.last.result) : ''}"></span><div style="min-width:0"><div class="nm">${esc(a.id)}${a.state !== 'idle' ? `<span class="st ${esc(a.state)}">${esc(a.state)}</span>` : ''}</div><div class="wh">${a.last ? `${esc(a.last.result)} · ${esc(a.last.agoH)} h ago` : 'no run yet'}${a.failsInRow >= 2 ? ` · <b style="color:var(--red)">${a.failsInRow} failed in a row</b>` : ''}</div></div></div>`).join('');
+  const strip = s.runs.strip.map((x) => `<i class="${res(x.result)}" title="${esc(`${hm(x.ended)} ${x.agent}: ${x.result}${x.summary ? ` — ${String(x.summary).slice(0, 160)}` : ''}`)}"></i>`).join('');
+  const ok = s.runs.strip.filter((x) => x.result === 'done').length;
+  const fails = s.runs.failures.map((x) => row({ id: `rf:${x.id}`, key: hm(x.ended), title: x.agent, line: x.summary, rail: 'red', right: '<span class="tag t-red">failed</span>', more: `<div class="line">${rich(x.summary)}</div><div class="links"><span>${esc(agoTxt(x.ended))}</span></div>` }));
+  const redo = s.redo.map((r) => row({ id: `hr:${r.id}`, key: r.id, title: r.what, line: `${r.to} does it before any new work`, label: 'Next', labelCls: 'n', rail: 'gold', right: `<span class="tag t-gold">${esc(r.status)}</span>`, more: `<div class="line">${rich(r.what)}</div><div class="links"><span>→ ${esc(r.to)}</span></div>` }));
+  const lessons = s.lessons.map((l, i) => { const m = l.match(/^- (\d{4}-\d{2}-\d{2})\s+(\S+)\s+(.*)$/); return row({ id: `ls:${i}`, key: m ? m[1].slice(5) : '', title: m ? m[3] : l.slice(2), rail: 'blue', right: m ? `<span class="tag">${esc(m[2])}</span>` : '', more: `<div class="line">${rich(l.slice(2))}</div>` }); });
+  const src = st.sources.map((x) => `<tr><td class="mono">${esc(x.id)}</td><td>${x.fails ? `<span class="tag t-red">failing ×${esc(x.fails)}</span>` : '<span class="tag t-green">ok</span>'}</td><td>${esc(agoTxt(x.last_ok))}</td><td>${x.fails ? esc(x.last_error) : ''}</td></tr>`).join('');
+  const alerts = s.alerts.map((a) => row({ id: `al:${a.source}:${a.id}`, key: a.id, link: a.url, title: a.title, rail: a.level === 'error' || a.level === 'fatal' ? 'red' : 'gold', right: `<span class="tag t-red">${esc(a.level)}</span><span>×${esc(a.count)}</span><span>${esc(ago(a.last_seen))}</span>`, more: `<div class="links"><span>${esc(a.project ?? '')}</span><span>first seen ${esc(agoTxt(a.first_seen))}</span></div>` }));
+  const lastRun = s.runs.strip.length ? s.runs.strip[s.runs.strip.length - 1] : null;
+  return `<div class="top-row">${hero(s, d)}${pipeHtml(s.pipeline)}</div>
+  <section id="report" class="stack">
+  <div class="section-title"><h2>Agent health</h2><p>${lastRun ? `last run ${esc(agoTxt(lastRun.ended))} (${esc(lastRun.agent)}, ${esc(lastRun.result)})` : 'no run yet'} · ${plural(s.redo.length, 'redo item')} open</p></div>
+  ${st.limitUntil && ms(st.limitUntil) > Date.now() ? `<div class="warnbox">Usage limit: no session starts until ${esc(new Date(ms(st.limitUntil)).toLocaleString())}</div>` : ''}
+  <div class="grid">
+    <section class="panel"><div class="ph"><h3>Agents</h3><span class="hint">${s.runs.strip.length ? `updated ${esc(agoTxt(lastRun.ended))}` : ''}</span></div><div class="pb" style="padding-top:14px"><div class="health">${cells}</div>${cells ? '' : empty('No agents in hq.config.json')}
+      <div class="eyebrow">Last ${s.runs.strip.length} runs, oldest first</div><div class="strip">${strip || '<span class="muted" style="font-size:12px">no run yet</span>'}</div><div class="kpi-row"><span><b>${ok}</b> done</span><span><b>${s.runs.strip.length - ok}</b> other</span><span><b>${d.failed24}</b> failed in 24 h</span></div>
+      ${group('rf', 'Latest failures', fails, 3) || `<div class="eyebrow">Latest failures</div><div class="empty" style="text-align:left;padding:6px 0 12px">No failed run in the last ${s.runs.strip.length}.</div>`}</div>${srcHtml('agents')}</section>
+    <section class="panel"><div class="ph"><h3>Follow-ups <span class="count">${s.redo.length}</span></h3><span class="hint">Redo queue, lessons</span></div><div class="pb">${(group('hr', 'Sent back by the reviewer', redo, 4) + group('hl', 'Latest lessons', lessons, 3)) || empty('No follow-ups.')}</div>${srcHtml('follow')}</section>
+  </div>
+  <div class="grid">
+    <section class="panel"><div class="ph"><h3>Sources <span class="count">${st.sources.length}</span></h3><span class="hint">${s.sourcesEnabled.length ? `enabled: ${esc(s.sourcesEnabled.join(', '))}` : 'none enabled'}</span></div><div class="pb">${src ? `<div class="tbl"><table><thead><tr><th>Source</th><th>Health</th><th>Last sync</th><th>Error</th></tr></thead><tbody>${src}</tbody></table></div>` : empty('No adapter synced yet.')}${group('al', 'Open alerts', alerts, 4)}</div>${srcHtml('sources')}</section>
+  </div>
+  </section>`;
+}
+const CH_TONE = { ok: 'var(--green)', failing: 'var(--red)', stale: 'var(--gold)', never: 'var(--faint)' };
+function sourceState(s) {
+  const att = (s.attention ?? []).filter((a) => a.kind === 'source');
+  const out = s.status.sources.map((x) => ({ id: x.id, state: x.fails ? 'failing' : att.some((a) => a.text.startsWith(`${x.id} `) || a.text.startsWith(`${x.id}:`)) ? 'stale' : x.last_ok ? 'ok' : 'never', at: x.last_ok, error: x.last_error }));
+  for (const id of s.sourcesEnabled) if (!out.some((x) => x.id === id)) out.push({ id, state: 'never' });
+  return out;
+}
+function flowNode(a) {
+  const j = a.job, l = a.last;
+  const job = j ? `<div class="af-job"><code>#${esc(j.id)}</code> ${esc(j.reason)}<small>${esc(a.state)}${j.since ? ` ${esc(ago(j.since))}` : ''}</small></div>` : '';
+  const last = l ? `<div class="af-lastr">last <b class="af-r-${esc(l.result)}">${esc(l.result)}</b> · ${a.done} done · ${esc(agoTxt(l.ended))}${a.failsInRow >= 2 ? ` · <b class="af-r-failed">${a.failsInRow} failed in a row</b>` : ''}</div>` : '<div class="af-lastr">no run yet</div>';
+  return `<div class="af-node k-${esc(a.kind)}${a.failsInRow >= 2 ? ' bad' : ''}${a.state === 'off' ? ' off' : ''}" title="${esc(`${a.id}: ${a.schedule ?? ''}`)}">
+    <div class="af-nh"><i class="af-dot ${esc(a.state)}" title="${esc(a.state)}"></i><b>${esc(a.id)}</b>${a.model ? `<span class="af-model">${esc(a.model)}</span>` : ''}</div>
+    ${a.describe ? `<div class="af-role">${esc(a.describe)}</div>` : ''}${job}${last}
+    ${a.reviewedBy ? `<div class="af-qa">reviewed by ${esc(a.reviewedBy)}</div>` : ''}</div>`;
+}
+function vFlow(s) {
+  const st = s.status, stages = s.stages ?? [];
+  const chips = sourceState(s).map((c) => `<span class="af-chip" style="--c:${CH_TONE[c.state] || 'var(--faint)'}" title="${esc(`${c.id}: ${c.state}${c.error ? ` — ${c.error}` : ''}`)}"><i></i>${esc(c.id)}<small>${c.state === 'ok' && c.at ? esc(ago(c.at)) : esc(c.state)}</small></span>`).join('');
+  const byStage = (id) => s.agents.filter((a) => a.stage === id);
+  const kinds = stages.map((x) => { const ks = byStage(x.id).map((a) => a.kind); return ks.includes('reviewer') ? 'out' : ks.includes('builder') ? 'in' : ''; });
+  const marked = kinds.map((k, i) => (k ? i : -1)).filter((i) => i >= 0), first = marked[0], lastI = marked[marked.length - 1];
+  const cols = stages.length || 1;
+  const html = stages.map((x, i) => { const ag = byStage(x.id); return `<div class="af-stage${kinds[i] === 'out' ? ' qa' : ''}${i < stages.length - 1 ? ' af-next' : ''}">
+    <h4><span>${i + 1}</span>${esc(x.title)}</h4><p class="af-what">${esc(x.does)}</p>
+    ${x.id === 'intake' ? `<div class="af-ch">${chips || '<span class="af-none">no source enabled</span>'}</div><div class="af-chin">↓ sources feed intake</div>` : ''}
+    ${ag.map(flowNode).join('') || (x.id === 'intake' ? '' : '<div class="af-none">no agent here</div>')}</div>`; }).join('');
+  const lane = kinds.includes('out') && marked.length > 1 ? `<div class="af-ret" aria-hidden="true">${kinds.map((k, i) => `<div>${i > first && i <= lastI ? '<span class="hl"></span>' : ''}${i >= first && i < lastI ? '<span class="hr"></span>' : ''}${k ? '<i></i>' : ''}${k === 'in' ? '<b>▲</b>' : k === 'out' ? '<em>miss</em>' : ''}</div>`).join('')}</div>` : '';
+  const limit = st.limitUntil && ms(st.limitUntil) > Date.now() ? `<div class="af-li" style="color:var(--red)">Usage limit until ${esc(new Date(ms(st.limitUntil)).toLocaleString())}: nothing starts</div>` : '';
+  const jobs = st.jobs.map((j) => `<div class="af-li"><code>#${esc(j.id)}</code><b>${esc(j.agent)}</b> ${esc(j.status)} · ${esc(j.reason)} <span class="muted">· ${esc(agoTxt(j.started ?? j.created))}</span></div>`).join('');
+  const claims = st.claims.map((c) => `<div class="af-li"><code>${esc(c.key)}</code>by ${esc(c.owner)}${c.what ? ` — ${esc(c.what)}` : ''}${c.until ? ` <span class="muted">· until ${esc(hm(c.until))}</span>` : ''}</div>`).join('');
+  const att = (s.attention ?? []).map((x) => `<div class="af-li"><code>${esc(x.kind)}</code>${esc(x.text)}</div>`).join('');
+  return `<div class="section-title"><h2>Agents flow</h2><p class="af-key"><span><i class="af-dot running"></i>running</span><span><i class="af-dot queued"></i>queued</span><span><i class="af-dot"></i>idle</span></p></div>
+    <div class="af-rule"><small>Rule</small><p>No agent grades its own work: a finished run goes to a different agent for review.</p></div>
+    <div class="af-pipe" style="--cols:${cols}">${html}${lane}<div class="af-retl">↩ miss → redo → its builder</div></div>
+    <div class="grid">
+      <section class="panel"><div class="ph"><h3>Queue <span class="af-big">${st.jobs.length}</span></h3><span class="hint">Claims <span class="count">${st.claims.length}</span></span></div><div class="pb">${limit}${jobs || (limit ? '' : empty('Nothing queued or running.'))}${claims ? `<div class="eyebrow">Claims</div>${claims}` : ''}</div></section>
+      ${panel('Needs attention', (s.attention ?? []).length, '', att || empty('Nothing needs attention.'))}
+    </div>`;
+}
+const EF_O = [['moved', 'Moved'], ['partial', 'Partial'], ['noop', 'No-op'], ['harm', 'Harm']];
+const EF_TAG = { moved: 't-green', partial: 't-blue', noop: '', harm: 't-red' };
+const EF_V = { better: ['better', 'v-better'], worse: ['worse', 'v-worse'], mixed: ['mixed', 'v-mixed'], flat: ['no change', ''], thin: ['too few sessions', ''], early: ['too early', ''] };
+const efSeg = (t) => t.sessions ? `<div class="ef-seg" title="${esc(EF_O.map(([k, l]) => `${l} ${t[k]}`).join(' · '))}">${EF_O.filter(([k]) => t[k]).map(([k]) => `<i class="o-${k}" style="flex:${Number(t[k]) || 0}"></i>`).join('')}</div>` : '';
+function vEffect(s) {
+  const e = s.effect;
+  const head = `<div class="section-title"><h2>Effectiveness</h2><p>Each finished agent session is judged by a separate model call on what it achieved, not by fixed rules. A machine checks every quote the judge cites.</p></div>`;
+  if (!e || !e.total || !e.total.sessions) return `${head}${panel('No verdicts yet', null, '', empty(e?.judge && !e.judge.enabled ? 'The judge is off (judge.enabled in hq.config.json).' : 'No session has been judged yet. Verdicts show here after the judge runs.'))}`;
+  const t = e.total;
+  const legend = `<span class="ef-legend">${EF_O.map(([k, l]) => `<span><i class="o-${k}"></i>${l}</span>`).join('')}</span>`;
+  const kpis = [
+    ['Moved real work', pct(t.movedShare), `${t.moved} of ${t.sessions} sessions`],
+    ['Tokens per moved session', kTok(t.perMoved), `${kTok(t.tokens)} spent in ${e.days} days`],
+    ['Not worth the session', String(t.notWorth), `${t.sessions ? Math.round(100 * t.notWorth / t.sessions) : 0}% of judged sessions`],
+    ['No-op', String(t.noop), `${t.partial} partial · ${t.harm} harm`],
+    ['Waiting for a verdict', String(e.pending ?? 0), e.lastJudged ? `last judged ${agoTxt(e.lastJudged)}` : 'never judged'],
+  ].map(([l, v, sub]) => `<div class="ef-kpi"><small>${l}</small><b>${esc(v)}</b><span>${esc(sub)}</span></div>`).join('');
+  const byDay = e.byDay ?? [];
+  const maxDay = Math.max(1, ...byDay.map((x) => x.sessions));
+  const days = byDay.map((x) => `<div class="ef-day" title="${esc(`${x.day}: ${EF_O.map(([k, l]) => `${l} ${x[k]}`).join(' · ')} · ${kTok(x.tokens)} tokens`)}"><em>${x.sessions || ''}</em>${x.sessions ? [...EF_O].reverse().filter(([k]) => x[k]).map(([k]) => `<i class="o-${k}" style="height:${Math.max(2, Math.round(110 * x[k] / maxDay))}px"></i>`).join('') : '<div class="none"></div>'}</div>`).join('');
+  const dl = byDay.map((x) => `<span>${esc(String(x.day).slice(5))}</span>`).join('');
+  const agents = (e.byAgent ?? []).map((r) => `<tr><td class="nm">${esc(r.agent)}</td><td class="bar">${efSeg(r)}</td><td class="n">${r.moved}/${r.sessions}</td><td class="n">${r.notWorth}</td><td class="n">${kTok(r.tokens)}</td><td class="n">${kTok(r.perMoved)}</td></tr>`).join('');
+  const maxC = Math.max(1, ...(e.causes ?? []).map((c) => c.tokens));
+  const causes = (e.causes ?? []).map((c) => `<div class="ef-cause" title="${esc(`${c.n} sessions, ${c.minutes} min`)}"><span>${esc(String(c.cause).replace(/-/g, ' '))}</span><div><div class="b" style="width:${Math.max(2, Math.round(100 * c.tokens / maxC))}%"></div></div><span>${plural(c.n, 'session')} · ${kTok(c.tokens)}</span></div>`).join('');
+  const outTag = (r) => `<span class="tag ${EF_TAG[r.outcome] ?? ''}">${esc(r.outcome === 'noop' ? 'no-op' : r.outcome)}${r.worth ? '' : ' · not worth it'}</span>`;
+  const railOf = (r) => r.outcome === 'moved' ? (r.worth ? 'green' : 'gold') : r.outcome === 'partial' ? 'blue' : r.outcome === 'harm' ? 'red' : 'gold';
+  const fixes = (e.fixes ?? []).map((r) => row({ id: `efx:${r.job}`, key: r.agent, title: r.fix, line: r.why, label: esc(String(r.cause).replace(/-/g, ' ')), labelCls: 'n', rail: railOf(r), right: `${outTag(r)}<span>${esc(ago(r.ended))}</span>`, more: `<div class="line"><b>Why:</b> ${esc(r.why)}</div><div class="links"><span>job #${esc(r.job)}</span></div>` }));
+  const all = (e.rows ?? []).map((r) => row({ id: `efr:${r.job}`, key: r.agent, title: r.what, line: r.outcome === 'moved' && r.worth ? '' : r.why, rail: railOf(r), right: `${outTag(r)}<span>${esc(ago(r.ended))}</span>`,
+    more: `<div class="line"><b>What exists now:</b> ${esc(r.what)}</div>${r.why ? `<div class="line"><b>Why:</b> ${esc(r.why)}</div>` : ''}${r.fix && r.fix !== 'none' ? `<div class="line"><b>Fix:</b> ${esc(r.fix)}</div>` : ''}${(r.evidence ?? []).map((x) => `<div class="line muted">“${esc(x)}”</div>`).join('')}<div class="links"><span>${esc(r.agent)} · job #${esc(r.job)} · ${esc(r.minutes)} min · ${kTok(r.tokens)} tokens · started for: ${esc(r.reason || '–')} · judge confidence ${Math.round(100 * (r.confidence || 0))}%</span></div>` }));
+  const side = (m) => m?.sessions ? `${m.moved}/${m.sessions} moved · ${kTok(m.perMoved)} per moved` : 'no judged session';
+  const changes = (e.changes ?? []).map((c) => { const [label, cls] = EF_V[c.verdict] || [c.verdict, '']; return row({ id: `efc:${c.commit}`, key: c.commit, title: c.title, line: `before: ${side(c.before)}  →  after: ${side(c.after)}${c.with ? ` · ${plural(c.with, 'other change')} in the same window` : ''}`, rail: c.verdict === 'better' ? 'green' : c.verdict === 'worse' ? 'red' : c.verdict === 'mixed' ? 'gold' : 'blue', right: `<span class="tag ${cls}">${esc(label)}</span><span>${esc(ago(c.at))}</span>` }); });
+  const m = e.machine;
+  const machine = m ? `<div class="kpi-row" style="margin-top:14px"><span><b>${m.sessions}</b> sessions / ${m.hours} h</span><span><b>${m.minutes}</b> min</span><span><b>${kTok(m.tokens)}</b> tokens</span><span><b>${m.failed ?? 0}</b> failed</span><span><b>${m.idleChecks ?? 0}</b> idle checks</span><span><b>${m.tiny ?? 0}</b> under 4 min</span><span><b>${m.backlogH ?? 0} h</b> oldest queued</span></div><p class="ef-note">Counts a script can make; the verdicts on this page are the judgement.${e.ungrounded || e.errors ? ` ${plural(e.ungrounded, 'verdict')} thrown out as ungrounded, ${plural(e.errors, 'session')} could not be judged.` : ''} Judge: ${e.judge?.enabled ? `on (${esc(e.judge.model ?? 'default model')})` : 'off'}.</p>` : empty('No machine counts yet.');
+  return `${head}
+    <div class="ef-kpis">${kpis}</div>
+    <div class="grid">
+      <section class="panel"><div class="ph"><h3>Sessions by day <span class="count">${t.sessions} judged in ${e.days} days</span></h3>${legend}</div><div class="pb"><div class="ef-days" style="--cols:${byDay.length || 7}">${days}</div><div class="ef-dl" style="--cols:${byDay.length || 7}">${dl}</div></div></section>
+      ${panel('By agent', null, 'most tokens first', `<div class="tbl"><table class="ef-t"><thead><tr><th>Agent</th><th class="bar">Outcomes</th><th class="n">Moved</th><th class="n">Not worth</th><th class="n">Tokens</th><th class="n">Per moved</th></tr></thead><tbody>${agents || '<tr><td colspan="6" class="empty">Nothing judged yet.</td></tr>'}</tbody></table></div>`)}
+    </div>
+    <div class="grid">
+      ${panel('Where the waste goes', null, 'sessions that did not move work, or were not worth it · bar = tokens', `<div style="padding-top:8px">${causes || empty('No wasted session in this range.')}</div>`)}
+      ${panel('What to fix', fixes.length, "the judge's one system change per wasted session", group('efx', 'Fixes named by the judge', fixes, 6) || empty('Nothing to fix.'))}
+    </div>
+    ${panel('Did each change to the agents help?', changes.length, 'judged sessions in the 24 h before and after each change', group('efc', 'Changes to scripts, prompts, gates', changes, 8) || empty('No change in this range.'))}
+    <div class="grid">
+      ${panel('Every verdict', all.length, 'tap a row for the reason', group('efr', 'Latest sessions', all, 8) || empty('Nothing judged yet.'))}
+      ${panel('Machine counts', null, `last ${m?.hours ?? 24} h, no model`, machine)}
+    </div>`;
 }
 
-function activity(s) {
-  const runs = s.status.runs;
-  if (!runs.length) return '<div class="empty">No agent run yet.</div>';
-  return `<div class="timeline">${runs.map((r) => `<div class="ev"><div class="h">${esc(r.agent)} · <span class="r-${esc(r.result)}">${esc(r.result)}</span></div>
-    <div>${esc(r.summary)}</div><div class="w">${ago(r.ended)} · ${esc((r.ended ?? '').slice(0, 16).replace('T', ' '))}</div></div>`).join('')}</div>`;
+// ---------- render ----------
+const VIEW_FN = { overview: vOverview, needs: vNeeds, tasks: vTasks, shipped: vShipped, health: vHealth, flow: vFlow, effect: vEffect };
+let prevCounts = {};
+function countUp(el, to) {
+  const from = prevCounts[el.dataset.count] ?? to; prevCounts[el.dataset.count] = to;
+  if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = to; return; }
+  const t0 = performance.now();
+  const step = (t) => { const p = Math.min(1, (t - t0) / 700), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(from + (to - from) * e); if (p < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
 }
-
+function applyFilter() {
+  if (!q) return;
+  for (const el of document.querySelectorAll('#app .row, #app .hcell, #app .af-node, #app .af-li, #app tbody tr, #app .ef-cause')) el.hidden = !el.textContent.toLowerCase().includes(q);
+  for (const g of document.querySelectorAll('#app .group')) g.hidden = !g.querySelector('.row:not([hidden])');
+  for (const d of document.querySelectorAll('#app .dayrow')) d.hidden = !d.querySelector('.row:not([hidden])');
+}
+function setCount(id, n, cls) { const el = $(id); el.textContent = n; el.parentElement.classList.remove('hot', 'bad'); if (cls && n) el.parentElement.classList.add(cls); }
 function render() {
-  if (!snap) return;
-  document.getElementById('owner').textContent = `working for ${snap.owner}`;
-  document.getElementById('stop').hidden = !snap.stopped;
-  document.getElementById('n-needs').textContent = snap.needs.length;
-  document.getElementById('n-tasks').textContent = snap.tasks.filter((t) => t.stage !== 'done').length;
-  document.getElementById('n-agents').textContent = snap.status.agents.length;
-  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('active', a.dataset.tab === tab);
-  document.getElementById('view').innerHTML = ({ needs, tasks, agents, activity }[tab] ?? needs)(snap);
+  const s = S; if (!s) return;
+  const d = derive(s);
+  $('#stop').hidden = !s.stopped;
+  setCount('#n-needs', d.need, 'hot');
+  setCount('#n-tasks', d.open.length);
+  setCount('#n-shipped', d.shippedF.length);
+  setCount('#n-health', d.failed24 + s.redo.length, d.failed24 ? 'bad' : 'hot');
+  $('#n-effect').textContent = s.effect?.total?.sessions ? pct(s.effect.total.movedShare) : '–';
+  for (const b of document.querySelectorAll('#nav [data-view]')) b.classList.toggle('on', b.dataset.view === F.view);
+  const app = $('#app'); app.dataset.view = F.view;
+  app.innerHTML = (VIEW_FN[F.view] ?? vOverview)(s, d) + `<p class="foot">Live view of the agent-hq workspace · ${plural(s.agents.length, 'agent')} · sources: ${esc(s.sourcesEnabled.join(', ') || 'none enabled')}</p>`;
+  for (const el of app.querySelectorAll('[data-count]')) countUp(el, Number(el.textContent));
+  applyFilter();
+  tick();
 }
+function tick() { if (S) $('#sub').textContent = `${S.owner} · last change ${agoTxt(changedAt) || 'just now'}`; }
+setInterval(tick, 10000);
+function go(view) { F.view = view; saveF(); try { history.replaceState(null, '', `#${view}`); } catch { /* sandboxed */ } render(); scrollTo({ top: 0 }); }
 
-document.addEventListener('click', async (e) => {
-  const b = e.target.closest('button[data-act]');
-  if (!b) return;
-  b.disabled = true;
-  await fetch(`/api/items/${b.dataset.id}/${b.dataset.act}`, { method: 'POST' });
-});
-addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'needs'; render(); });
-
+// ---------- live data ----------
+// The server sends the snapshot when it changes and a beat every 15 s. No beat or data for 45 s = Stale: reconnect and reload.
+// A beat naming a rebuild newer than the data we hold reloads it. Back to the tab or online reloads at once.
+let ES = null;
+const setLive = (cls, text) => { const live = $('#live'); live.className = `live ${cls}`; live.querySelector('span').textContent = text; };
+function take(body, rebuilt) {
+  gotAt = Date.now(); lastBeat = gotAt;
+  if (body === lastBody) return;
+  lastBody = body; S = JSON.parse(body); changedAt = rebuilt ? ms(rebuilt) : Date.now();
+  render();
+}
+async function reload() { try { const r = await fetch('/api/snapshot', { cache: 'no-store' }); if (r.ok) { take(await r.text()); setLive('on', 'Live'); } } catch { /* the watchdog retries */ } }
 function connect() {
-  const es = new EventSource('/api/stream');
-  es.onmessage = (m) => { snap = JSON.parse(m.data); document.getElementById('dot').classList.add('on'); document.getElementById('when').textContent = `live · ${new Date().toLocaleTimeString()}`; render(); };
-  es.onerror = () => { document.getElementById('dot').classList.remove('on'); document.getElementById('when').textContent = 'reconnecting…'; };
+  try { ES?.close(); } catch { /* gone */ }
+  const es = ES = new EventSource('/api/stream');
+  es.onmessage = (m) => { take(m.data); setLive('on', 'Live'); };
+  es.addEventListener('beat', (e) => {
+    lastBeat = Date.now();
+    let b = {}; try { b = JSON.parse(e.data); } catch { /* bad beat */ }
+    if (b.rebuilt && ms(b.rebuilt) > gotAt + 2000) reload();
+    if (b.rebuilt && S && ms(b.rebuilt) <= gotAt) changedAt = ms(b.rebuilt);
+    setLive('on', 'Live'); tick();
+  });
+  es.onerror = () => setLive('off', 'Reconnecting');
 }
 connect();
+setInterval(() => { if (Date.now() - lastBeat > 45000) { setLive('off', 'Stale'); connect(); reload(); } }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { reload(); if (Date.now() - lastBeat > 45000) connect(); } });
+addEventListener('online', () => { connect(); reload(); });
+addEventListener('hashchange', () => { const h = fromHash(); if (h && h !== F.view) { F.view = h; saveF(); render(); } });
+
+// ---------- input ----------
+$('#q').addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); render(); });
+document.addEventListener('keydown', (e) => {
+  const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
+  if (e.key === '/' && !inField) { e.preventDefault(); $('#q').focus(); }
+  if (e.key === 'Escape' && document.activeElement === $('#q')) { $('#q').value = ''; q = ''; $('#q').blur(); render(); }
+});
+$('#refresh').addEventListener('click', async (e) => { const b = e.currentTarget; b.classList.add('spin'); await reload(); b.classList.remove('spin'); });
+document.addEventListener('toggle', (e) => { const d = e.target; if (d.matches?.('.dayrow') && !q) d.open ? openDays.add(d.dataset.day) : openDays.delete(d.dataset.day); }, true);
+document.addEventListener('click', async (e) => {
+  const act = e.target.closest('button.act');
+  if (act) {
+    const id = act.dataset.id;
+    const r = act.closest('.row');
+    for (const b of r.querySelectorAll('button.act')) b.disabled = true;
+    gone.add(id); r.classList.add('gone');
+    const res = await fetch(`/api/items/${encodeURIComponent(id)}/${act.dataset.act}`, { method: 'POST' }).catch(() => null);
+    if (!res || !res.ok) { gone.delete(id); r.classList.remove('gone'); for (const b of r.querySelectorAll('button.act')) b.disabled = false; act.textContent = 'Retry'; }
+    return;
+  }
+  const v = e.target.closest('#nav button[data-view]'); if (v) { if (v.dataset.view !== 'tasks') F.stage = null; go(v.dataset.view); return; }
+  const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
+  const dy = e.target.closest('[data-days]'); if (dy) { F.days = Number(dy.dataset.days); saveF(); render(); return; }
+  const st = e.target.closest('[data-stage]'); if (st) { F.stage = st.dataset.stage || null; if (F.view !== 'tasks') go('tasks'); else render(); return; }
+  const more = e.target.closest('[data-more]'); if (more) { showAll.add(more.dataset.more); render(); return; }
+  const r = e.target.closest('.row'); if (r && !e.target.closest('a,button')) { const id = r.dataset.row; expanded.has(id) ? expanded.delete(id) : expanded.add(id); r.classList.toggle('open'); }
+});
 </script>
 </body>
 </html>

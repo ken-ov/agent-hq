@@ -21,6 +21,7 @@ export const DEFAULTS = {
   agents: [],
   reply: { minConfidence: 0.85, allowedChannels: [] },
   guard: { writable: ['workspace/**'], deny: [] },
+  judge: { enabled: true, model: 'sonnet', everyMin: 30, max: 8, hours: 48 },
   web: { port: 4400, user: 'admin' },
 };
 
@@ -33,6 +34,9 @@ function merge(base, over) {
 }
 
 /** KEY=value lines; quotes stripped. Values are returned, never exported to process.env. */
+/** The flow view's stages (src/core/health.mjs STAGES); an agent may name one with "stage". */
+const FLOW_STAGES = ['manage', 'intake', 'triage', 'find', 'build', 'review', 'release'];
+
 export function parseEnv(text) {
   const out = {};
   for (const line of text.split('\n')) {
@@ -61,6 +65,7 @@ export function validate(cfg) {
     if (ids.has(a.id)) errors.push(`agent id "${a.id}" is defined twice`);
     ids.add(a.id);
     if (!['builder', 'reviewer', 'manager'].includes(a.kind ?? 'builder')) errors.push(`agent ${a.id}: kind must be builder, reviewer or manager`);
+    if (a.stage && !FLOW_STAGES.includes(a.stage)) errors.push(`agent ${a.id}: stage must be one of ${FLOW_STAGES.join(', ')}`);
   }
   // The independence rule: a builder's work is graded by a different agent that is a reviewer.
   for (const a of cfg.agents ?? []) {
@@ -70,6 +75,7 @@ export function validate(cfg) {
     else if (r.id === a.id) errors.push(`agent ${a.id} cannot review itself`);
     else if ((r.kind ?? 'builder') !== 'reviewer') errors.push(`agent ${a.id}: reviewer ${r.id} must have kind "reviewer"`);
   }
+  if (!(cfg.judge?.everyMin > 0)) errors.push('judge.everyMin must be a positive number of minutes');
   if (!(cfg.reply?.minConfidence > 0 && cfg.reply.minConfidence <= 1)) errors.push('reply.minConfidence must be in (0, 1]');
   return errors;
 }

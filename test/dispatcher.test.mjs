@@ -1,7 +1,7 @@
 import { minutesAgo } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig, HOME } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
@@ -97,4 +97,30 @@ test('the prompt carries the core rules, the procedure and the brief', () => {
   const p = composePrompt(base, base.agents[0], 'test');
   assert.match(p, /# triage/);
   assert.match(p, /## Brief/);
+});
+
+test('a refused credential holds every start and keeps the job; the trace and tokens are stored on a finished job', async () => {
+  const { run: sql } = await import('../src/core/store.mjs');
+  sql('DELETE FROM jobs'); kv('limit:until', null); kv('auth:until', null);
+  const cfg = { ...base, agents: [{ id: 'nightly', kind: 'builder', every: 1 }] };
+  const bad = fakeRunner('Not logged in · Please run /login', 1);
+  const d = createDispatcher({ cfg, runner: bad, cwd: HOME });
+  d.plan(); d.start();
+  bad.started[0].end();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(Date.parse(kv('auth:until')) > Date.now());
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'nightly'").status, 'queued');
+  assert.deepEqual(d.start(), []);
+
+  kv('auth:until', null);
+  const trace = { tools: { Bash: 1 }, work: [], files: [], last: 'did it', tokens: { weighted: 1234 } };
+  const good = { ...fakeRunner(), start({ agent }) { return { pid: 2, done: Promise.resolve({ code: 0, output: '{"type":"result"}', trace }), kill() {} }; } };
+  const d2 = createDispatcher({ cfg, runner: good, cwd: HOME });
+  d2.start();
+  await new Promise((r) => setImmediate(r));
+  const job = get("SELECT * FROM jobs WHERE agent = 'nightly' ORDER BY id DESC");
+  assert.equal(job.status, 'done'); assert.equal(job.tokens, 1234); assert.equal(JSON.parse(job.trace).last, 'did it');
+  assert.equal(kv('auth:error'), null);
+  // No `hq log` from the agent: the dispatcher's report uses the trace's last words, not raw stream JSON.
+  assert.match(readFileSync(get("SELECT file FROM runs WHERE agent = 'nightly' ORDER BY ended DESC").file, 'utf8'), /did it/);
 });

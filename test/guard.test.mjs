@@ -22,7 +22,7 @@ test('writes: workspace and the agent\'s own paths only', () => {
 
 test('protected paths are refused even when writable', () => {
   const c = { ...cfg, guard: { writable: ['**'] } };
-  for (const p of ['hq.config.json', '.env', 'hooks/guard.mjs', 'src/core/guard.mjs', 'playbook/expectations.md']) {
+  for (const p of ['hq.config.json', '.env', 'src/core/guard.mjs', 'playbook/expectations.md']) {
     assert.equal(decide(c, 'dev', 'Write', { file_path: p }, HOME).allow, false, p);
   }
 });
@@ -43,6 +43,6 @@ test('dangerous shell commands are refused; merge only with allowMerge', () => {
 test('shell writes into protected paths are refused', () => {
   assert.deepEqual(shellWriteTargets('echo x > .env; ls 2>/dev/null'), ['.env']);
   assert.equal(d('dev', 'Bash', { command: "sed -i '' s/a/b/ hq.config.json" }).allow, false);
-  assert.equal(d('dev', 'Bash', { command: 'echo {} | tee hooks/guard.mjs' }).allow, false);
+  assert.equal(d('dev', 'Bash', { command: 'echo {} | tee src/core/guard.mjs' }).allow, false);
   assert.equal(d('dev', 'Bash', { command: 'cat src/core/guard.mjs > /tmp/copy' }).allow, true);
 });
