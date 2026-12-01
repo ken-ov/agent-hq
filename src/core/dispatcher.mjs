@@ -1,0 +1,171 @@
+// The dispatcher: one always-on loop with no model in it. A tick:
+//   1. sync   every enabled adapter whose last sync is older than dispatcher.syncEveryMin (a failure marks the source stale)
+//   2. derive the inbox (src/core/inbox.mjs)
+//   3. plan   for each agent, decide WHY it should run now (redo item, new inbox item for its roles, runs to review, a time slot,
+//             its cadence + gate). No reason = no session: an agent never opens a model only to find nothing to do.
+//   4. start  queued jobs, at most runner.maxSessions at once, one per agent, inside the agent's hours, unless a usage limit holds.
+// A session that hits a usage limit stops every start until the reset and its job goes back to the queue.
+import { execSync } from 'node:child_process';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { ROOT, HOME } from './config.mjs';
+import { all, get, run, kv } from './store.mjs';
+import { derive } from './inbox.mjs';
+import { sourceOk, sourceFailed } from './board.mjs';
+import { brief } from './brief.mjs';
+import { stopped, redoItems, logRun } from './workspace.mjs';
+
+const nowIso = () => new Date().toISOString();
+const hhmm = (d) => d.toTimeString().slice(0, 5);
+/** Local calendar day (slots are local times, so their day must be local too). */
+const localDay = (d) => d.toLocaleDateString('sv');
+
+/** "8-20" -> is the local hour inside [8, 20)? Missing = always. */
+export function inHours(hours, d = new Date()) {
+  if (!hours) return true;
+  const [from, to] = String(hours).split('-').map(Number);
+  const h = d.getHours();
+  return from <= to ? h >= from && h < to : h >= from || h < to;
+}
+
+/** Why should this agent run now? Returns a reason string or null. Pure reads; no side effects. */
+export function reasonFor(cfg, agent, d = new Date()) {
+  const last = get('SELECT max(created) AS at FROM jobs WHERE agent = ?', agent.id)?.at ?? '';
+  const redo = redoItems().filter((r) => r.status === 'open' && r.to === agent.id);
+  // Redo items wait 30 min after a run, so an item the agent could not close does not restart it every tick.
+  if (redo.length && (!last || d - new Date(last) >= 30 * 60e3)) return `redo ${redo.map((r) => r.id).join(', ')}`;
+  if (agent.roles?.length) {
+    const marks = agent.roles.map(() => '?').join(',');
+    const fresh = get(`SELECT count(*) AS n FROM items WHERE status = 'open' AND role IN (${marks}) AND updated > ?`, ...agent.roles, last).n;
+    if (fresh) return `${fresh} new inbox item(s) for ${agent.roles.join('/')}`;
+  }
+  if ((agent.kind ?? 'builder') === 'reviewer') {
+    const builders = cfg.agents.filter((a) => a.reviewedBy === agent.id).map((a) => a.id);
+    if (builders.length) {
+      const n = get(`SELECT count(*) AS n FROM runs WHERE agent IN (${builders.map(() => '?').join(',')}) AND result != 'idle' AND ended > ?`, ...builders, last).n;
+      if (n) return `${n} run(s) to review`;
+    }
+  }
+  const today = localDay(d);
+  for (const slot of agent.at ?? []) {
+    if (hhmm(d) >= slot && !kv(`slot:${agent.id}:${today}:${slot}`)) return `slot ${slot}`;
+  }
+  if (agent.every && (!last || d - new Date(last) >= agent.every * 60e3)) return `cadence every ${agent.every} min`;
+  return null;
+}
+
+/** The no-model gate for cadence runs: a shell command, exit 0 = there is work. "{hq}" = this install's CLI. */
+function gatePasses(agent, cwd) {
+  if (!agent.gate) return true;
+  const command = agent.gate.replaceAll('{hq}', `"${process.execPath}" "${join(ROOT, 'bin/hq.mjs')}"`);
+  try { execSync(command, { cwd, stdio: 'ignore', timeout: 60e3 }); return true; } catch { return false; }
+}
+
+/** The prompt: core rules + expectations + the agent's procedure + why it runs + the brief. */
+export function composePrompt(cfg, agent, reason) {
+  const read = (p) => { const f = resolve(HOME, p); const g = resolve(ROOT, p); return existsSync(f) ? readFileSync(f, 'utf8') : existsSync(g) ? readFileSync(g, 'utf8') : ''; };
+  const procedure = read(agent.prompt ?? `playbook/agents/${agent.id}.md`);
+  if (!procedure) throw new Error(`agent ${agent.id}: no prompt file (${agent.prompt ?? `playbook/agents/${agent.id}.md`})`);
+  const hq = `node ${join(ROOT, 'bin/hq.mjs')}`;
+  return [
+    read('playbook/rules/core.md'),
+    read('playbook/expectations.md'),
+    procedure,
+    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n`,
+    `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id })}`,
+  ].filter(Boolean).join('\n\n---\n\n');
+}
+
+export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, cwd = HOME }) {
+  const sessions = new Map(); // job id -> { session, timer }
+  let syncing = null;
+
+  async function sync(force = false) {
+    const every = (cfg.dispatcher.syncEveryMin ?? 5) * 60e3;
+    const due = adapters.filter((a) => force || Date.now() - Date.parse(kv(`sync:${a.id}`) ?? 0) >= every);
+    // Each source on its own: one failing service never blocks the others.
+    await Promise.all(due.map(async (a) => {
+      try { sourceOk(a.id, await a.sync()); } catch (e) { sourceFailed(a.id, e.message); log(`sync ${a.id} failed: ${e.message}`); }
+      kv(`sync:${a.id}`, nowIso());
+    }));
+    return due.length;
+  }
+
+  function plan(d = new Date()) {
+    const planned = [];
+    for (const agent of cfg.agents) {
+      if (agent.enabled === false) continue;
+      if (get("SELECT 1 FROM jobs WHERE agent = ? AND status IN ('queued', 'running')", agent.id)) continue;
+      const reason = reasonFor(cfg, agent, d);
+      if (!reason) continue;
+      const slot = reason.match(/^slot (\S+)/)?.[1];
+      if (slot) kv(`slot:${agent.id}:${localDay(d)}:${slot}`, 1);
+      if (reason.startsWith('cadence') && !gatePasses(agent, cwd)) {
+        run("INSERT INTO jobs (agent, reason, status, created, ended) VALUES (?, ?, 'idle', ?, ?)", agent.id, `${reason}; gate: no work`, nowIso(), nowIso());
+        continue;
+      }
+      run("INSERT INTO jobs (agent, reason, status, created, not_before) VALUES (?, ?, 'queued', ?, ?)", agent.id, reason, nowIso(), nowIso());
+      planned.push({ agent: agent.id, reason });
+    }
+    return planned;
+  }
+
+  function finish(job, agent, { code, output }) {
+    clearTimeout(sessions.get(job.id)?.timer);
+    sessions.delete(job.id);
+    const reset = runner.limitReset(output);
+    if (reset) {
+      kv('limit:until', reset.toISOString());
+      run("UPDATE jobs SET status = 'queued', not_before = ?, pid = NULL WHERE id = ?", reset.toISOString(), job.id);
+      log(`usage limit: ${agent.id} requeued until ${reset.toISOString()}`);
+      return;
+    }
+    run("UPDATE jobs SET status = 'done', ended = ?, exit_code = ? WHERE id = ?", nowIso(), code, job.id);
+    // An agent should log its own run; when it did not, the dispatcher records what it can see.
+    if (!get('SELECT 1 FROM runs WHERE agent = ? AND ended >= ?', agent.id, job.started)) {
+      logRun({ agent: agent.id, result: code === 0 ? 'partial' : 'failed', started: job.started,
+        summary: `session ended (exit ${code}) without hq log`, body: output.trim().split('\n').slice(-20).join('\n') });
+    }
+  }
+
+  function start() {
+    const limit = kv('limit:until');
+    if (limit && Date.parse(limit) > Date.now()) return [];
+    const started = [];
+    const queued = all("SELECT * FROM jobs WHERE status = 'queued' AND not_before <= ? ORDER BY id", nowIso());
+    for (const job of queued) {
+      if (sessions.size >= (cfg.runner.maxSessions ?? 2)) break;
+      const agent = cfg.agents.find((a) => a.id === job.agent);
+      if (!agent) { run("UPDATE jobs SET status = 'dropped', ended = ? WHERE id = ?", nowIso(), job.id); continue; }
+      if (!inHours(agent.hours)) continue;
+      const prompt = composePrompt(cfg, agent, job.reason);
+      const session = runner.start({ agent, prompt, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME } });
+      const startedAt = nowIso();
+      run("UPDATE jobs SET status = 'running', started = ?, pid = ? WHERE id = ?", startedAt, session.pid ?? null, job.id);
+      const timer = setTimeout(() => { log(`timeout: killing ${agent.id}`); session.kill(); }, (agent.timeoutMin ?? cfg.runner.timeoutMin ?? 60) * 60e3);
+      timer.unref?.();
+      sessions.set(job.id, { session, timer });
+      session.done.then((r) => finish({ ...job, started: startedAt }, agent, r));
+      started.push({ agent: agent.id, reason: job.reason });
+    }
+    return started;
+  }
+
+  /** Jobs marked running by a dispatcher that died: back to the queue. */
+  function recover() {
+    const n = run("UPDATE jobs SET status = 'queued', pid = NULL WHERE status = 'running'").changes;
+    if (n) log(`requeued ${n} job(s) left running by a previous dispatcher`);
+  }
+
+  async function tick() {
+    if (stopped()) return { stopped: true };
+    syncing ??= sync().finally(() => { syncing = null; });
+    const synced = await syncing;
+    const inbox = derive(cfg);
+    const planned = plan();
+    const started = start();
+    return { synced, inbox, planned, started };
+  }
+
+  return { tick, sync, plan, start, recover, sessions };
+}

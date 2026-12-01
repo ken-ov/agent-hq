@@ -1,0 +1,47 @@
+import './helpers.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { loadConfig } from '../src/core/config.mjs';
+import { createWebServer, isLocal } from '../src/web/server.mjs';
+import { init } from '../src/core/workspace.mjs';
+
+const cfg = loadConfig();
+init();
+
+async function serve(env) {
+  const server = createWebServer(cfg, env, { log: () => {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return { url, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) };
+}
+
+test('localhost needs no password and gets a snapshot', async () => {
+  const s = await serve({});
+  const snap = await (await fetch(`${s.url}/api/snapshot`)).json();
+  assert.equal(snap.owner, 'Owner');
+  assert.ok(Array.isArray(snap.needs) && Array.isArray(snap.tasks));
+  assert.equal((await fetch(`${s.url}/`)).status, 200);
+  await s.close();
+});
+
+test('a proxied request (tunnel) without a configured password is refused', async () => {
+  const s = await serve({});
+  assert.equal((await fetch(`${s.url}/api/snapshot`, { headers: { 'cf-connecting-ip': '203.0.113.5' } })).status, 403);
+  await s.close();
+});
+
+test('a proxied request needs the right Basic auth', async () => {
+  const s = await serve({ HQ_WEB_PASSWORD: 'pw' });
+  const h = (auth) => ({ 'x-forwarded-for': '203.0.113.5', ...(auth && { Authorization: `Basic ${Buffer.from(auth).toString('base64')}` }) });
+  assert.equal((await fetch(`${s.url}/api/snapshot`, { headers: h() })).status, 401);
+  assert.equal((await fetch(`${s.url}/api/snapshot`, { headers: h('admin:nope') })).status, 401);
+  assert.equal((await fetch(`${s.url}/api/snapshot`, { headers: h('admin:pw') })).status, 200);
+  assert.equal((await fetch(`${s.url}/healthz`, { headers: h() })).status, 200);
+  await s.close();
+});
+
+test('isLocal: loopback without proxy headers only', () => {
+  assert.ok(isLocal({ socket: { remoteAddress: '127.0.0.1' }, headers: {} }));
+  assert.ok(!isLocal({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'cf-connecting-ip': '1.2.3.4' } }));
+  assert.ok(!isLocal({ socket: { remoteAddress: '192.168.1.9' }, headers: {} }));
+});

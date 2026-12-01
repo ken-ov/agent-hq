@@ -1,0 +1,86 @@
+// The local store every agent reads instead of calling each vendor itself: workspace/state/hq.db
+// (SQLite through node:sqlite, no dependency). Adapters write normalized rows; nothing here names a vendor.
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { WORKSPACE } from './config.mjs';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS people   (source TEXT, ext_id TEXT, name TEXT, handle TEXT, is_bot INTEGER DEFAULT 0, PRIMARY KEY (source, ext_id));
+CREATE TABLE IF NOT EXISTS messages (
+  source TEXT NOT NULL, id TEXT NOT NULL, kind TEXT DEFAULT 'chat', channel TEXT, thread TEXT, author TEXT, author_name TEXT,
+  text TEXT, mentions TEXT DEFAULT '', at TEXT, url TEXT, unread INTEGER DEFAULT 0, PRIMARY KEY (source, id));
+CREATE INDEX IF NOT EXISTS messages_thread ON messages (source, channel, thread);
+CREATE TABLE IF NOT EXISTS issues (
+  source TEXT NOT NULL, key TEXT NOT NULL, title TEXT, body TEXT, state TEXT, state_type TEXT, assignee TEXT, assignee_name TEXT,
+  author TEXT, labels TEXT, url TEXT, created_at TEXT, updated_at TEXT, PRIMARY KEY (source, key));
+CREATE TABLE IF NOT EXISTS comments (
+  source TEXT NOT NULL, id TEXT NOT NULL, issue_key TEXT, author TEXT, author_name TEXT, body TEXT, at TEXT, PRIMARY KEY (source, id));
+CREATE TABLE IF NOT EXISTS alerts (
+  source TEXT NOT NULL, id TEXT NOT NULL, title TEXT, level TEXT, project TEXT, url TEXT, first_seen TEXT, last_seen TEXT,
+  count INTEGER, status TEXT, PRIMARY KEY (source, id));
+CREATE TABLE IF NOT EXISTS items (
+  ref TEXT PRIMARY KEY, id INTEGER UNIQUE, role TEXT, kind TEXT, source TEXT, who TEXT, summary TEXT, link TEXT, reason TEXT, channel TEXT, thread TEXT,
+  at TEXT, status TEXT DEFAULT 'open', draft TEXT, confidence REAL, note TEXT, updated TEXT);
+CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, last_ok TEXT, last_error TEXT, error_at TEXT, fails INTEGER DEFAULT 0, summary TEXT);
+CREATE TABLE IF NOT EXISTS claims (key TEXT PRIMARY KEY, owner TEXT, what TEXT, at TEXT, until TEXT);
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, reason TEXT, status TEXT DEFAULT 'queued', not_before TEXT, created TEXT,
+  started TEXT, ended TEXT, pid INTEGER, exit_code INTEGER);
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY, agent TEXT, started TEXT, ended TEXT, result TEXT, summary TEXT, file TEXT);
+CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, channel TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT, at TEXT);
+CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (ref UNINDEXED, source UNINDEXED, body);
+`;
+
+let db;
+export const dbFile = () => process.env.HQ_DB ?? join(WORKSPACE, 'state/hq.db');
+
+export function open(file = dbFile()) {
+  if (db) return db;
+  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+  db = new DatabaseSync(file);
+  db.exec('PRAGMA busy_timeout = 5000;'); // before WAL: a second process must wait, not fail with SQLITE_BUSY
+  if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** Close and forget the handle (tests open a fresh in-memory store). */
+export function close() { try { db?.close(); } catch { /* already closed */ } db = undefined; }
+
+const IDENT = /^[a-z_]+$/;
+/** INSERT … ON CONFLICT DO UPDATE for one row object; `key` = comma-separated conflict columns. */
+export function upsert(table, row, key) {
+  const cols = Object.keys(row);
+  if (![table, ...cols].every((c) => IDENT.test(c))) throw new Error(`bad identifier in upsert(${table})`);
+  const keys = key.split(',');
+  const set = cols.filter((c) => !keys.includes(c)).map((c) => `${c} = excluded.${c}`).join(', ');
+  open().prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
+    ON CONFLICT (${key}) DO ${set ? `UPDATE SET ${set}` : 'NOTHING'}`).run(...cols.map((c) => row[c] ?? null));
+}
+
+export const all = (sql, ...p) => open().prepare(sql).all(...p);
+export const get = (sql, ...p) => open().prepare(sql).get(...p);
+export const run = (sql, ...p) => open().prepare(sql).run(...p);
+
+/** Keep the full-text index in step with a row: one entry per ref. */
+export function index(ref, source, body) {
+  run('DELETE FROM search WHERE ref = ?', ref);
+  if (body) run('INSERT INTO search (ref, source, body) VALUES (?, ?, ?)', ref, source, body);
+}
+
+/** Small named values (sync cursors, the usage-limit state). */
+export function kv(name, value) {
+  if (value === undefined) return get('SELECT value FROM kv WHERE name = ?', name)?.value ?? null;
+  upsert('kv', { name, value: value === null ? null : String(value), at: new Date().toISOString() }, 'name');
+  return value;
+}
+
+/** One transaction for a batch of writes. */
+export function tx(fn) {
+  const d = open();
+  d.exec('BEGIN');
+  try { const r = fn(); d.exec('COMMIT'); return r; } catch (e) { d.exec('ROLLBACK'); throw e; }
+}

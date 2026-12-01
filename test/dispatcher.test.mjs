@@ -1,0 +1,100 @@
+import { minutesAgo } from './helpers.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadConfig, HOME } from '../src/core/config.mjs';
+import { sinkFor } from '../src/core/sink.mjs';
+import { createDispatcher, reasonFor, inHours, composePrompt } from '../src/core/dispatcher.mjs';
+import { get, all, kv } from '../src/core/store.mjs';
+import { init, logRun } from '../src/core/workspace.mjs';
+
+const base = loadConfig();
+mkdirSync(join(HOME, 'playbook/agents'), { recursive: true });
+for (const id of ['triage', 'supervisor', 'nightly', 'slotted']) writeFileSync(join(HOME, `playbook/agents/${id}.md`), `# ${id}\nprocedure`);
+
+/** A runner whose sessions end when the test says so. */
+function fakeRunner(output = 'ok', code = 0) {
+  const started = [];
+  return {
+    started,
+    limitReset: (out) => (/usage limit/.test(out) ? new Date(Date.now() + 36e5) : null),
+    start({ agent, prompt, env }) {
+      let end;
+      const done = new Promise((r) => { end = r; });
+      started.push({ agent: agent.id, prompt, env, end: () => end({ code, output }) });
+      return { pid: 1, done, kill: () => end({ code: 143, output: 'killed' }) };
+    },
+  };
+}
+
+test('inHours handles plain and overnight windows', () => {
+  const at = (h) => new Date(2026, 0, 1, h);
+  assert.ok(inHours('8-20', at(9)) && !inHours('8-20', at(21)));
+  assert.ok(inHours('22-6', at(23)) && inHours('22-6', at(3)) && !inHours('22-6', at(12)));
+  assert.ok(inHours(undefined, at(3)));
+});
+
+test('no inbox item, no slot, no cadence: no reason to run (no model is opened)', () => {
+  init();
+  assert.equal(reasonFor(base, base.agents[0]), null);
+});
+
+test('a new inbox item for the agent\'s role starts one session, with the prompt and HQ_AGENT', async () => {
+  sinkFor('demo').message({ id: 'x1', channel: '#team', author: 'u-alice', text: '<@u-owner> help', mentions: ['u-owner'], at: minutesAgo(2) });
+  const runner = fakeRunner();
+  const d = createDispatcher({ cfg: base, runner });
+  const r = await d.tick();
+  assert.deepEqual(r.started.map((s) => s.agent), ['triage']);
+  assert.equal(runner.started[0].env.HQ_AGENT, 'triage');
+  assert.match(runner.started[0].prompt, /Why now: 1 new inbox item/);
+  assert.match(runner.started[0].prompt, /help/);
+  // Same items, next tick: nothing new to plan while the job runs.
+  assert.deepEqual((await d.tick()).planned, []);
+  runner.started[0].end();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'triage'").status, 'done');
+  // The session did not call hq log: the dispatcher recorded the run itself.
+  assert.match(get("SELECT summary FROM runs WHERE agent = 'triage'").summary, /without hq log/);
+});
+
+test('a reviewer runs when the builders it reviews have new runs', () => {
+  logRun({ agent: 'triage', result: 'done', summary: 'x' });
+  assert.match(reasonFor(base, base.agents[1]), /run\(s\) to review/);
+});
+
+test('cadence + gate: a failing gate records an idle job and starts nothing', () => {
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 60, gate: 'exit 1' }] };
+  const d = createDispatcher({ cfg, runner: fakeRunner() });
+  assert.deepEqual(d.plan(), []);
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'nightly'").status, 'idle');
+});
+
+test('slots fire once per day', () => {
+  const cfg = { ...base, agents: [{ id: 'slotted', at: ['00:00'] }] };
+  const d = createDispatcher({ cfg, runner: fakeRunner() });
+  assert.equal(d.plan().length, 1);
+  all("UPDATE jobs SET status = 'done' WHERE agent = 'slotted'");
+  assert.equal(d.plan().length, 0);
+});
+
+test('a usage limit requeues the job and stops all starts until the reset', async () => {
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 1 }] };
+  const runner = fakeRunner('Claude usage limit reached', 1);
+  const d = createDispatcher({ cfg, runner });
+  kv('limit:until', null);
+  all("DELETE FROM jobs");
+  d.plan();
+  d.start();
+  runner.started.at(-1).end();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'nightly'").status, 'queued');
+  assert.ok(Date.parse(kv('limit:until')) > Date.now());
+  assert.deepEqual(d.start(), []);
+});
+
+test('the prompt carries the core rules, the procedure and the brief', () => {
+  const p = composePrompt(base, base.agents[0], 'test');
+  assert.match(p, /# triage/);
+  assert.match(p, /## Brief/);
+});

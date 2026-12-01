@@ -1,0 +1,102 @@
+// The workspace: plain files a human and an agent can both read and edit (gitignored; `hq init` creates it).
+//   workspace/tasks/<KEY>.md       one task per file (playbook/templates/task.md)
+//   workspace/runs/<agent>/*.md    one short report per agent run
+//   workspace/lessons.md           one line per miss or correction
+//   workspace/redo.md              misses the reviewer sends back; the owning agent does them first
+//   workspace/proposals/           the scout's proposals
+//   workspace/STOP                 exists = every agent pauses
+//   workspace/state/hq.db          the store (src/core/store.mjs)
+import { readFileSync, writeFileSync, appendFileSync, readdirSync, statSync, existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { WORKSPACE } from './config.mjs';
+import { upsert } from './store.mjs';
+
+export const ws = (...p) => join(WORKSPACE, ...p);
+export const stopped = () => existsSync(ws('STOP'));
+
+export function init() {
+  for (const d of ['tasks', 'runs', 'proposals', 'state']) mkdirSync(ws(d), { recursive: true });
+  const seed = {
+    'lessons.md': '# Lessons\n\nOne line per miss or correction: `- YYYY-MM-DD <agent> <what went wrong> -> <the check that now prevents it>`.\n',
+    'redo.md': '# Redo queue\n\nItems a reviewer sent back. The owning agent does its open items first.\n\n## Open\n',
+  };
+  for (const [f, text] of Object.entries(seed)) if (!existsSync(ws(f))) writeFileSync(ws(f), text);
+}
+
+const STAGES = ['todo', 'doing', 'review', 'blocked', 'done'];
+
+/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, done: [lines], mtime }. */
+export function parseTask(file, text) {
+  const field = (k) => text.match(new RegExp(`^${k}:[ \\t]*(.*)$`, 'mi'))?.[1].trim() ?? '';
+  const head = text.match(/^#\s+(\S+)\s+(.*)$/m);
+  const status = field('status').toLowerCase() || 'todo';
+  const doneSection = text.split(/^##\s+Done\s*$/mi)[1] ?? '';
+  return {
+    key: head?.[1] ?? file.replace(/\.md$/, ''),
+    title: head?.[2] ?? '',
+    status,
+    stage: STAGES.includes(status) ? status : 'todo',
+    owner: field('owner'),
+    link: field('link'),
+    next: field('next'),
+    stuck: field('stuck'),
+    done: doneSection.split('\n').filter((l) => /^- /.test(l)).map((l) => l.slice(2).trim()),
+  };
+}
+
+export function tasks() {
+  if (!existsSync(ws('tasks'))) return [];
+  return readdirSync(ws('tasks')).filter((f) => f.endsWith('.md') && f !== 'README.md').map((f) => {
+    const p = ws('tasks', f);
+    return { ...parseTask(f, readFileSync(p, 'utf8')), mtime: statSync(p).mtimeMs };
+  });
+}
+
+/** Append one line under "## Done" of a task (creates the section). */
+export function taskDone(key, line, at = new Date()) {
+  const p = ws('tasks', `${key}.md`);
+  if (!existsSync(p)) throw new Error(`no task file ${p}`);
+  const text = readFileSync(p, 'utf8');
+  const entry = `- ${at.toISOString().slice(0, 16).replace('T', ' ')} ${line}\n`;
+  writeFileSync(p, /^##\s+Done\s*$/mi.test(text) ? text.replace(/(^##\s+Done\s*\n)/mi, `$1${entry}`) : `${text.trimEnd()}\n\n## Done\n${entry}`);
+}
+
+/** One run report: workspace/runs/<agent>/<stamp>.md + a row in the store. Body is capped at 30 lines on purpose. */
+export function logRun({ id, agent, result, summary = '', body = '', started, ended = new Date().toISOString() }) {
+  if (!['done', 'partial', 'idle', 'failed', 'stopped'].includes(result)) throw new Error('result must be done|partial|idle|failed|stopped');
+  const lines = body.trim().split('\n');
+  if (lines.length > 30) throw new Error(`run report has ${lines.length} lines; keep it to 30 (what was done, evidence, next)`);
+  const stamp = ended.slice(0, 16).replace(/[:T]/g, (c) => (c === 'T' ? '-' : ''));
+  mkdirSync(ws('runs', agent), { recursive: true });
+  const file = ws('runs', agent, `${stamp}.md`);
+  writeFileSync(file, `# ${agent} · ${result} · ${ended.slice(0, 16).replace('T', ' ')}\n\n${summary ? `${summary}\n\n` : ''}${body.trim()}\n`);
+  const runId = id ?? `${agent}-${stamp}`;
+  upsert('runs', { id: runId, agent, started: started ?? ended, ended, result, summary: summary || lines[0]?.slice(0, 200) || '', file }, 'id');
+  return { id: runId, file };
+}
+
+export function lesson(text, agent = 'owner') {
+  init();
+  appendFileSync(ws('lessons.md'), `- ${new Date().toISOString().slice(0, 10)} ${agent} ${text.trim()}\n`);
+}
+
+/** Redo items: "## R-<n> · to: <agent> · status: open" blocks under "## Open". */
+export function redoItems() {
+  const md = existsSync(ws('redo.md')) ? readFileSync(ws('redo.md'), 'utf8') : '';
+  return [...md.matchAll(/^### (R-\d+) · to: (\S+) · status: (\w+)\n([^#]*)/gm)].map((m) => ({ id: m[1], to: m[2], status: m[3], what: m[4].trim() }));
+}
+
+export function redoAdd(to, what) {
+  init();
+  const n = redoItems().reduce((max, r) => Math.max(max, Number(r.id.slice(2))), 0) + 1;
+  appendFileSync(ws('redo.md'), `\n### R-${n} · to: ${to} · status: open\n${what.trim()}\n`);
+  return `R-${n}`;
+}
+
+/** Close a redo item (the reviewer, after re-grading it). */
+export function redoClose(id, status = 'done') {
+  const md = readFileSync(ws('redo.md'), 'utf8');
+  const next = md.replace(new RegExp(`^(### ${id} · to: \\S+ · status: )\\w+`, 'm'), `$1${status}`);
+  if (next === md) throw new Error(`no redo item ${id}`);
+  writeFileSync(ws('redo.md'), next);
+}

@@ -1,0 +1,63 @@
+import './helpers.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { REGISTRY, loadAdapters } from '../src/adapters/index.mjs';
+import { defineAdapter } from '../src/adapters/base.mjs';
+import { RUNNERS } from '../src/runners/index.mjs';
+import { DEFAULTS } from '../src/core/config.mjs';
+import { all } from '../src/core/store.mjs';
+
+test('every registered adapter honours the contract', () => {
+  for (const [id, a] of Object.entries(REGISTRY)) {
+    assert.equal(a.id, id);
+    assert.ok(['chat', 'tracker', 'mail', 'alerts'].includes(a.kind), id);
+    assert.equal(typeof a.create, 'function');
+    assert.ok(Array.isArray(a.env));
+  }
+});
+
+test('defineAdapter rejects a bad spec', () => {
+  assert.throws(() => defineAdapter({ id: 'X', kind: 'chat', create() {} }), /kebab-case/);
+  assert.throws(() => defineAdapter({ id: 'x', kind: 'fax', create() {} }), /kind/);
+});
+
+test('an enabled adapter without its secret is skipped with the reason, not a crash', () => {
+  const { ready, skipped } = loadAdapters({ ...DEFAULTS, adapters: { slack: { enabled: true }, nope: { enabled: true }, demo: { enabled: true } } }, {});
+  assert.deepEqual(ready.map((a) => a.id), ['demo']);
+  assert.match(skipped.find((s) => s.id === 'slack').reason, /SLACK_TOKEN/);
+  assert.match(skipped.find((s) => s.id === 'nope').reason, /unknown adapter/);
+});
+
+test('every runner has an id and create()', () => {
+  for (const r of Object.values(RUNNERS)) assert.equal(typeof r.create, 'function');
+  assert.ok(RUNNERS['claude-code'].limitReset('Claude usage limit reached. Your limit will reset at 5pm') instanceof Date);
+  const weekly = RUNNERS['claude-code'].limitReset("You've hit your weekly limit · resets 9am (Asia/Saigon)");
+  assert.ok(weekly instanceof Date && weekly > new Date() && weekly.getHours() === 9);
+  assert.equal(RUNNERS['claude-code'].limitReset('all good'), null);
+});
+
+test('slack: messages, threads and mentions are normalized (mocked API)', async () => {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    calls.push(u.pathname);
+    const body = {
+      '/api/auth.test': { ok: true, url: 'https://team.slack.example/' },
+      '/api/users.list': { ok: true, members: [{ id: 'U1', name: 'al', profile: { real_name: 'Al' } }] },
+      '/api/conversations.history': { ok: true, messages: [{ ts: '1700000000.000100', user: 'U1', text: 'hi <@U9>', reply_count: 1, latest_reply: '1700000001.000100' }] },
+      '/api/conversations.replies': { ok: true, messages: [{ ts: '1700000000.000100', user: 'U1', text: 'hi <@U9>' }, { ts: '1700000001.000100', thread_ts: '1700000000.000100', user: 'U9', text: 'yo' }] },
+    }[u.pathname];
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  try {
+    const { ready } = loadAdapters({ ...DEFAULTS, adapters: { slack: { enabled: true, channels: ['C0123456'] } } }, { SLACK_TOKEN: 'test' });
+    await ready[0].sync();
+  } finally { globalThis.fetch = realFetch; }
+  const rows = all("SELECT id, thread, author, mentions FROM messages WHERE source = 'slack' ORDER BY id");
+  assert.deepEqual(rows.map((r) => [r.id, r.thread, r.author, r.mentions]), [
+    ['C0123456:1700000000.000100', 'C0123456:1700000000.000100', 'U1', 'U9'],
+    ['C0123456:1700000001.000100', 'C0123456:1700000000.000100', 'U9', ''],
+  ]);
+  assert.ok(calls.includes('/api/conversations.replies'));
+});

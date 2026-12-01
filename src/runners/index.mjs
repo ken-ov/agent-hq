@@ -1,0 +1,24 @@
+// Agent runners: what actually executes an agent session. The dispatcher only knows this contract:
+//
+//   defineRunner({ id, create(options) { return { start({ agent, prompt, env, cwd }) -> session } } })
+//   session = { pid, done: Promise<{ code, output }>, kill() }
+//   runner.limitReset(output) -> Date | null   // a usage-limit message in the output: stop starting sessions until then
+//
+// Add a runner (another CLI agent, a remote API) = one module + one line in RUNNERS.
+import claudeCode from './claude-code.mjs';
+import command from './command.mjs';
+
+export { defineRunner, spawnWithPrompt } from './base.mjs';
+
+export const RUNNERS = Object.fromEntries([claudeCode, command].map((r) => [r.id, r]));
+
+/** Credentials a runner may need from .env; passed to the session, never to the store or the board. */
+export const RUNNER_SECRETS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+
+export function loadRunner(cfg, env = {}) {
+  const spec = RUNNERS[cfg.runner.type];
+  if (!spec) throw new Error(`runner.type "${cfg.runner.type}" is unknown (have: ${Object.keys(RUNNERS).join(', ')})`);
+  const secrets = Object.fromEntries(RUNNER_SECRETS.filter((k) => env[k]).map((k) => [k, env[k]]));
+  const runner = spec.create(cfg.runner);
+  return { ...spec, ...runner, start: (opts) => runner.start({ ...opts, env: { ...secrets, ...opts.env } }) };
+}

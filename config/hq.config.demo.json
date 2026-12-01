@@ -1,0 +1,19 @@
+{
+  "owner": { "name": "Sam Owner", "ids": { "demo": "u-owner" } },
+  "team": {
+    "alice": { "name": "Alice", "role": "product", "ids": { "demo": "u-alice" } },
+    "bao": { "name": "Bao", "role": "frontend", "ids": { "demo": "u-bao" } },
+    "chen": { "name": "Chen", "role": "backend", "ids": { "demo": "u-chen" } }
+  },
+  "adapters": { "demo": { "enabled": true } },
+  "runner": { "type": "command", "command": ["node", "-e", "process.stdin.resume();process.stdin.on('end',()=>console.log('demo agent: nothing to do'))"], "maxSessions": 1 },
+  "agents": [
+    { "id": "triage", "kind": "builder", "roles": ["pm", "ta", "devops"], "reviewedBy": "supervisor" },
+    { "id": "developer", "kind": "builder", "every": 120, "reviewedBy": "supervisor" },
+    { "id": "supervisor", "kind": "reviewer", "at": ["12:30", "20:30"] },
+    { "id": "scout", "kind": "builder", "at": ["14:00"], "reviewedBy": "supervisor" },
+    { "id": "manager", "kind": "manager", "every": 240 }
+  ],
+  "reply": { "minConfidence": 0.85, "allowedChannels": ["#team"] },
+  "web": { "port": 4400, "user": "admin" }
+}

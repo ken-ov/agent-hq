@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+hq.config.json
+workspace/
+.demo/
+.claude/settings.local.json
+.claude/skills/
+.claude/settings.json

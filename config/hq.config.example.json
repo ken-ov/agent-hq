@@ -1,0 +1,30 @@
+{
+  "owner": {
+    "name": "Your Name",
+    "ids": { "slack": "U00000000", "linear": "00000000-0000-0000-0000-000000000000", "github": "your-login" }
+  },
+  "team": {
+    "alice": { "name": "Alice Example", "role": "frontend", "ids": { "slack": "U11111111", "github": "alice-example" } },
+    "bao": { "name": "Bao Example", "role": "backend", "ids": { "slack": "U22222222", "github": "bao-example" } }
+  },
+  "adapters": {
+    "slack": { "enabled": false, "channels": ["#team"], "lookbackDays": 14 },
+    "linear": { "enabled": false, "teamId": "your-linear-team-uuid" },
+    "github": { "enabled": false, "repos": ["your-org/your-repo"] },
+    "gmail": { "enabled": false, "queries": ["in:inbox is:unread newer_than:3d -category:promotions -category:social"] },
+    "sentry": { "enabled": false, "org": "your-org", "projects": ["web", "api"] },
+    "demo": { "enabled": false }
+  },
+  "runner": { "type": "claude-code", "model": "sonnet", "maxSessions": 2, "timeoutMin": 60, "args": ["--permission-mode", "acceptEdits"] },
+  "dispatcher": { "tickSeconds": 30, "syncEveryMin": 5 },
+  "agents": [
+    { "id": "triage", "kind": "builder", "roles": ["pm", "ta", "devops"], "hours": "8-20", "reviewedBy": "supervisor" },
+    { "id": "developer", "kind": "builder", "every": 120, "hours": "8-20", "gate": "{hq} brief | grep -q '## Tasks'", "reviewedBy": "supervisor", "writable": ["workspace/**"] },
+    { "id": "supervisor", "kind": "reviewer", "at": ["12:30", "20:30"], "model": "sonnet" },
+    { "id": "scout", "kind": "builder", "at": ["14:00"], "hours": "8-20", "reviewedBy": "supervisor", "enabled": false },
+    { "id": "manager", "kind": "manager", "every": 240, "hours": "8-20", "enabled": false }
+  ],
+  "reply": { "minConfidence": 0.85, "allowedChannels": ["#team"] },
+  "guard": { "writable": ["workspace/**"], "protected": [], "deny": [] },
+  "web": { "port": 4400, "user": "admin" }
+}
