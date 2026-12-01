@@ -2,14 +2,21 @@ name: ci
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '0 3 * * 1'   # weekly macOS check
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  # The gate: fast, always available runners.
   test:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
         node: [22, 24]
     steps:
       - uses: actions/checkout@v5
@@ -20,3 +27,14 @@ jobs:
       - run: npm run check:leaks
       - name: demo smoke (seed + one CLI read)
         run: node bin/hq.mjs demo --no-web && HQ_HOME=.demo node bin/hq.mjs status
+  # macOS runners are often queued for long: informative, never blocks a push or a merge.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm test
