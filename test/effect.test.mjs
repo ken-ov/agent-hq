@@ -116,3 +116,31 @@ test('authError recognises a missing or refused runner credential', () => {
   assert.equal(authError('Invalid API key · Fix external API key'), 'Invalid API key');
   assert.equal(authError('all good'), null);
 });
+
+test('evolve: a measured-worse evolve change is due for a revert once; fixes come costliest cause first, one per cause', async () => {
+  const { revertsDue, openFixes } = await import('../src/core/evolve.mjs');
+  const changes = [
+    { commit: 'aaa', title: 'evolve: gate triage on newer items (nothing-to-do)', verdict: 'worse' },
+    { commit: 'bbb', title: 'evolve: batch supervisor reviews', verdict: 'better' },
+    { commit: 'ccc', title: 'docs: typo', verdict: 'worse' },
+    { commit: 'ddd', title: 'evolve: old change', verdict: 'worse' },
+    { commit: 'eee', title: 'evolve: revert ddd (measured worse)', verdict: 'early' },
+  ];
+  assert.deepEqual(revertsDue(changes).map((c) => c.commit), ['aaa']);
+  assert.deepEqual(revertsDue(changes, new Set(['aaa'])), []);
+  const e = { causes: [{ cause: 'ran-out' }, { cause: 'nothing-to-do' }], fixes: [
+    { fix: 'gate triage', cause: 'nothing-to-do' }, { fix: 'gate triage again', cause: 'nothing-to-do' }, { fix: 'run one test file', cause: 'ran-out' }] };
+  assert.deepEqual(openFixes(e).map((f) => f.fix), ['run one test file', 'gate triage']);
+  assert.deepEqual(openFixes(e, ['run one test file']).map((f) => f.fix), ['gate triage']);
+});
+
+test('guard: no agent rewrites its own procedure or a reviewer\'s, even inside its writable globs', async () => {
+  const { decide } = await import('../src/core/guard.mjs');
+  const c = { agents: [{ id: 'evolve', kind: 'builder', writable: ['playbook/agents/**'] }, { id: 'supervisor', kind: 'reviewer' }, { id: 'triage', kind: 'builder' }] };
+  const w = (p) => decide(c, 'evolve', 'Edit', { file_path: p }, '/h').allow;
+  assert.equal(w('playbook/agents/triage.md'), true);
+  assert.equal(w('playbook/agents/evolve.md'), false);
+  assert.equal(w('playbook/agents/supervisor.md'), false);
+  assert.equal(w('playbook/judge.md'), false);
+  assert.equal(w('src/core/judge.mjs'), false);
+});

@@ -22,7 +22,10 @@
     { "id": "developer", "kind": "builder", "every": 120, "hours": "8-20", "gate": "{hq} brief | grep -q '## Tasks'", "reviewedBy": "supervisor", "writable": ["workspace/**"] },
     { "id": "supervisor", "kind": "reviewer", "at": ["12:30", "20:30"], "model": "sonnet" },
     { "id": "scout", "kind": "builder", "at": ["14:00"], "hours": "8-20", "reviewedBy": "supervisor", "enabled": false },
-    { "id": "manager", "kind": "manager", "every": 240, "hours": "8-20", "enabled": false }
+    { "id": "manager", "kind": "manager", "every": 240, "hours": "8-20", "enabled": false },
+    { "id": "code-reviewer", "kind": "builder", "stage": "review", "describe": "reviews PRs against the task's expectations, then tries to break them", "every": 60, "hours": "8-20", "gate": "gh pr list --search review-requested:@me --state open --json number --jq length | grep -qv '^0$'", "reviewedBy": "supervisor", "enabled": false },
+    { "id": "release-train", "kind": "builder", "stage": "release", "describe": "ships verified work on a schedule, smoke-checks, watches after", "at": ["10:00", "16:00"], "hours": "8-20", "reviewedBy": "supervisor", "allowMerge": false, "enabled": false },
+    { "id": "evolve", "kind": "builder", "stage": "evolve", "describe": "improves the team from the judge's verdicts", "every": 720, "gate": "{hq} evolve --check", "reviewedBy": "supervisor", "writable": ["playbook/agents/**", "playbook/skills/**", "playbook/templates/**"] }
   ],
   "reply": { "minConfidence": 0.85, "allowedChannels": ["#team"] },
   "guard": { "writable": ["workspace/**"], "protected": [], "deny": [] },

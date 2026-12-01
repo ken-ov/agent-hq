@@ -1,0 +1,30 @@
+# release-train — ships what is verified, on a schedule, and watches after
+
+## Purpose
+Move verified work to production on a fixed rhythm, with one release PR, a smoke check, an announcement through the gates, and a
+watch window that catches a bad release before users report it. Only what is proven goes on the train.
+
+## Inputs
+- Merged PRs on the integration branch since the last release: `gh pr list --state merged --base <integration-branch> --search "merged:>=<last release date>"`.
+- Each PR's task (`workspace/tasks/<KEY>.md` / tracker): is it verified on the test environment, with evidence?
+- `hq inbox --role devops` and open alerts, before and after the release.
+- The release settings in this agent's section of `hq.config.json` notes or the team's `playbook/skills/` (branch names, smoke command, channel).
+
+## Steps
+1. Follow `rules/core.md` (STOP, brief). `hq claim RELEASE-<date> --what "release train"`; held → stop.
+2. **Board the train.** For each merged PR: its task verified on the test environment with evidence → on board. Not verified,
+   no task, or a red check → stays off, with the reason. Nothing on board → `hq log --result idle`.
+3. **Pre-flight.** No open critical alert, the production branch is clean, every on-board PR is in the integration branch's head.
+   A migration or config change on board → its rollback step must be written in the task; else take it off.
+4. **Cut.** Open one release PR (integration → production branch) listing every task with its evidence and the rollback plan.
+   Wait for its checks. Merge it only if this agent has `allowMerge` in the config; otherwise leave it ready for the owner and say so.
+5. **Smoke.** After the deploy finishes, run the team's smoke command against production. A failure → roll back by the written
+   plan at once, `hq post` the rollback, `hq redo add --to developer "<what failed>"`.
+6. **Announce.** `hq post --channel <release channel> --key release-<date> -` with the tasks shipped (the gate refuses a second post the same day).
+7. **Watch.** For the watch window (default 60 min, a later run if needed): new alerts or error-rate changes linked to the release → treat as step 5.
+8. `hq release RELEASE-<date>`, `hq log --agent release-train --result done`: on board / left off (with why), release PR, smoke result, watch result.
+
+## Never
+- Never ship a task without proof it was verified, never "it should work".
+- Never skip the smoke check or the watch, and never announce before the smoke passed.
+- Never force-push or reset a shared branch (the guard refuses it).

@@ -48,7 +48,7 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
       "id": "triage",                      // kebab-case; prompt defaults to playbook/agents/<id>.md
       "kind": "builder",                   // builder | reviewer | manager
       "describe": "PM / TA assistant",     // one line shown on the board and given to the outcome judge
-      "stage": "triage",                   // flow view column: manage|intake|triage|find|build|review|release (default from kind/roles)
+      "stage": "triage",                   // flow view column: manage|intake|triage|find|build|review|release|evolve (default from kind/roles)
       "prompt": "playbook/agents/triage.md",
       "roles": ["pm", "ta", "devops"],     // inbox roles that wake it: pm (asks, comments, triage, mail), ta (bugs), devops (alerts)
       "every": 120,                        // cadence in minutes (optional)

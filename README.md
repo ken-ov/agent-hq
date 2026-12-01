@@ -32,6 +32,10 @@ Set it up for your team: **[SETUP.md](SETUP.md)** (written so a person or an AI 
 | **Guard rails** | A Claude Code `PreToolUse` hook checks every tool call of an agent session: writable paths per agent, protected files (config, guard, rules), dangerous commands (force push, `reset --hard`, merge without permission, `curl \| sh`, posting around the gates). Fails closed. | `src/core/guard.mjs` (policy + hook in one file) |
 | **Claims** | `hq claim <KEY>`: one owner per task / PR / thread, for agents and humans alike; a second owner is refused with the holder's name. | `src/core/board.mjs` |
 | **Realtime board** | Overview (pipeline, Needs you, Shipped) · Needs you · Open tasks · Shipped timeline · Agent health · Agents flow (stages, reviewer lane, what needs attention) · Effectiveness. Server-Sent Events with a heartbeat (Live / Stale), light and dark, phone width. | `src/web/`, `src/core/health.mjs` |
+| **Self-improving team** | The `evolve` agent takes the judge's costliest open fix and makes ONE small change to how the agents work (a gate, a batching step, a missing instruction), committed with its bet. No human approval: the reviewer agent checks the change, and 24 h later the numbers decide. A change that made things worse gets an automatic revert order. What counts as waste is decided by a model reading what each session actually did, not by fixed counters. | `src/core/evolve.mjs`, `playbook/agents/evolve.md` |
+| **Code review that tries to break the PR** | `code-reviewer` reads the diff before the author's summary, checks every expectation of the linked task with evidence, then reviews in reverse: assumes the change is broken, names the ways it fails, searches the callers and sibling code the diff did not touch, and judges each part on its own evidence (no rubber stamp). Approves or requests changes; never merges. | `playbook/agents/code-reviewer.md` |
+| **Release train** | `release-train` ships only verified tasks on a fixed rhythm: boards the train with evidence, pre-flight, one release PR with a rollback plan, smoke check, gated announcement, watch window; a failed smoke or a new alert rolls back. | `playbook/agents/release-train.md` |
+| **Token thrift** | A model starts only when a rule finds a reason; cadence agents run a shell gate first and record an `idle` job (no model) when it says no work. The judge flags sessions that were not worth their cost, `evolve` removes the trigger, and the board shows tokens per session that moved work. | `src/core/dispatcher.mjs`, `src/core/effect.mjs` |
 | **Playbook** | Expectations, roles, rules, agent procedures, skills and templates in one folder; the dispatcher builds each prompt from it. | `playbook/` |
 | **Any runner** | Claude Code headless (`claude -p`) by default; any CLI agent that reads a prompt on stdin with the `command` runner (Codex, Aider, your script). | `src/runners/` |
 
@@ -145,6 +149,19 @@ agent-hq/
 More: [docs/architecture.md](docs/architecture.md) · [docs/configuration.md](docs/configuration.md) · [playbook/README.md](playbook/README.md).
 
 ## Safety
+
+Autonomy is fenced in layers that sit outside the agents and that no agent can edit:
+
+| Layer | What it stops |
+|---|---|
+| Guard hook (fails closed) | writes outside an agent's writable paths; edits to code, config, rules, expectations, the judge, its own procedure or any reviewer's; force push, `reset --hard`, merges without `allowMerge`, `curl \| sh`, posting around the gates |
+| Independent review | a builder's work graded by a different agent (config refuses self-review); the outcome judged by yet another tool-less model call |
+| Grounded verdicts | a verdict whose quotes are not in the session's evidence is discarded, so the judge cannot invent success |
+| Measured change + auto-revert | every self-improvement is one commit with a bet, compared 24 h before/after; worse → revert ordered automatically |
+| Gates on every message | confidence threshold (below it: a draft for the owner), allowed channels, known tags, once-a-day keys |
+| Claims | one owner per task / PR / thread, so two sessions never work the same thing |
+| Holds | usage limit, refused credential, working hours, `maxSessions`, per-session timeout |
+| STOP | `hq stop` halts every start and every message at once |
 
 The guard is a guard rail, not a sandbox: an agent with a shell can still find a way around a pattern. Real safety comes from the layers together: least-privilege tokens per adapter, the gates, independent review, the STOP switch and your own review of what agents merge. See [SECURITY.md](SECURITY.md).
 

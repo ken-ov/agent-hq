@@ -47,6 +47,8 @@ Act (every write goes through a gate)
 Effectiveness (a separate model judges each finished session on its outcome)
   hq judge [--max 8] [--dry]      judge finished sessions now (--dry prints the first dossier, calls nothing)
   hq effect [--days 7] [--json]   moved share, tokens per moved session, by agent, where the waste goes, what to fix
+  hq evolve [--check] [--tried "<fix>"] [--json]   the self-improvement queue: reverts due, open fixes, measured changes
+                                  (--check exits 0 only when there is work: the evolve agent's gate)
 `;
 
 function flags(args) {
@@ -286,6 +288,13 @@ const commands = {
     const { effect, effectText } = await import('../src/core/effect.mjs');
     const e = effect(loadConfig(), { days: Number(f.days ?? 7) });
     print(f.json ? JSON.stringify(e) : effectText(e));
+  },
+  async evolve() {
+    const ev = await import('../src/core/evolve.mjs');
+    if (typeof f.tried === 'string') { ev.markTried(f.tried); return print('recorded: that fix was tried'); }
+    const st = ev.evolveState(loadConfig());
+    if (f.check) process.exit(st.reverts.length || st.fixes.length ? 0 : 1);
+    print(f.json ? JSON.stringify(st) : ev.evolveText(st));
   },
   async stop() { const ws = await import('../src/core/workspace.mjs'); ws.init(); writeFileSync(ws.ws('STOP'), `${new Date().toISOString()}\n`); print('STOP on: no agent starts, no message is sent'); },
   async resume() { const ws = await import('../src/core/workspace.mjs'); const { rmSync } = await import('node:fs'); rmSync(ws.ws('STOP'), { force: true }); const { kv } = await import('../src/core/store.mjs'); kv('auth:until', null); print('resumed'); },

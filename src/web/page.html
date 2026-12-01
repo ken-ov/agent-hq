@@ -201,7 +201,7 @@ td.mono{font:12px var(--mono);color:var(--ink);white-space:nowrap}
 .af-chip i{width:6px;height:6px;border-radius:50%;background:var(--c)}.af-chip small{color:var(--muted);font-size:10px}
 .af-node{border:1px solid var(--line);border-left:3px solid var(--kc,var(--line));border-radius:10px;background:var(--raise);padding:8px 9px;font-size:12px;line-height:1.4;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
 .af-node.k-reviewer{--kc:var(--violet)}.af-node.k-manager{--kc:var(--gold)}.af-node.bad{--kc:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--line))}.af-node.off{opacity:.55}
-.af-nh{display:flex;align-items:center;gap:6px;min-width:0}.af-nh b{flex:1;min-width:0;font-weight:600;color:var(--ink)}
+.af-nh{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0}.af-nh b{flex:1 1 auto;min-width:0;font-weight:600;color:var(--ink);overflow-wrap:normal;word-break:keep-all}
 .af-dot{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--faint);opacity:.45}
 .af-dot.running{background:var(--blue);opacity:1;box-shadow:0 0 0 3px var(--blue-bg);animation:pulse 1.6s infinite}.af-dot.queued{background:var(--gold);opacity:1}
 .af-model{flex:none;font:500 10px var(--mono);color:var(--muted);background:var(--line-2);border-radius:5px;padding:1px 5px}

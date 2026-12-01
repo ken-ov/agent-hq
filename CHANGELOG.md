@@ -8,6 +8,8 @@
 - A missing or refused runner credential holds every start and shows on the board; `hq resume` lifts it.
 - The guard policy and its Claude Code hook are one file: `src/core/guard.mjs` (the `hooks/` folder is gone; run `hq init` again to refresh `.claude/settings.json`).
 - `hq status` lists what needs attention; a clear message when the board port is in use.
+- Self-improvement: the `evolve` agent turns the judge's costliest fix into one measured playbook change; a change measured worse gets an automatic revert order (`hq evolve`). The guard keeps every agent off its own procedure, every reviewer's, and the judge.
+- New playbook agents: `code-reviewer` (task expectations + reverse review + blind spots) and `release-train` (verified-only, smoke, watch, rollback).
 
 ## 0.1.0 (2026-12-01)
 

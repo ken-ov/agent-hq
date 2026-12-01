@@ -38,7 +38,9 @@ const matches = (globs, rel) => globs.some((g) => globToRe(g).test(rel));
 export function decide(cfg, agentId, tool, input = {}, home = process.cwd()) {
   const agent = cfg.agents?.find((a) => a.id === agentId);
   if (!agent) return { allow: false, reason: `unknown agent "${agentId}" (not in hq.config.json): refusing every tool call` };
-  const protectedGlobs = [...DEFAULT_PROTECTED, ...(cfg.guard?.protected ?? [])];
+  // No agent rewrites its own procedure or any reviewer's: an improver may change how others work, never how it is judged.
+  const reviewers = (cfg.agents ?? []).filter((a) => a.kind === 'reviewer').map((a) => `playbook/agents/${a.id}.md`);
+  const protectedGlobs = [...DEFAULT_PROTECTED, ...(cfg.guard?.protected ?? []), ...(agent.protected ?? []), `playbook/agents/${agent.id}.md`, ...reviewers];
   const writable = [...(cfg.guard?.writable ?? ['workspace/**']), ...(agent.writable ?? [])];
 
   if (WRITE_TOOLS.has(tool)) {

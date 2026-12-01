@@ -35,7 +35,7 @@ function merge(base, over) {
 
 /** KEY=value lines; quotes stripped. Values are returned, never exported to process.env. */
 /** The flow view's stages (src/core/health.mjs STAGES); an agent may name one with "stage". */
-const FLOW_STAGES = ['manage', 'intake', 'triage', 'find', 'build', 'review', 'release'];
+const FLOW_STAGES = ['manage', 'intake', 'triage', 'find', 'build', 'review', 'release', 'evolve'];
 
 export function parseEnv(text) {
   const out = {};

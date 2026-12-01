@@ -16,6 +16,7 @@ import { sourceOk, sourceFailed } from './board.mjs';
 import { brief } from './brief.mjs';
 import { stopped, redoItems, logRun } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
+import { orderReverts } from './evolve.mjs';
 
 const nowIso = () => new Date().toISOString();
 export const AUTH_HOLD_MIN = 30;
@@ -192,6 +193,8 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     // The outcome judge runs beside the agents, never blocking a tick, one pass at a time.
     if (!judging && judgeDue(cfg, runner)) {
       kv('judge:last', nowIso());
+      // A change the evolve agent made that the numbers say made things worse: a revert order, done first next run.
+      try { for (const c of orderReverts(cfg)) log(`evolve: ${c} measured worse -> revert ordered`); } catch (e) { log(`evolve check failed: ${e.message}`); }
       judging = judgePending(cfg, runner, { log }).catch((e) => log(`judge failed: ${e.message}`)).finally(() => { judging = null; });
     }
     return { synced, inbox, planned, started };

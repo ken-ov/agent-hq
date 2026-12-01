@@ -10,7 +10,9 @@ playbook/
 │   ├── core.md         run protocol, gates, safety floor
 │   ├── engineering.md  root cause, verification, tests, git, release safety
 │   └── messaging.md    how agents write to people
-├── agents/           one procedure per agent id (the agent's prompt)
+├── agents/           one procedure per agent id (the agent's prompt): triage, developer, supervisor, code-reviewer,
+│                     release-train, evolve, scout, manager
+├── judge.md          the outcome judge's prompt (protected: no agent can change how it is measured)
 ├── skills/           Claude Code skills any session can load (hq-cli, post-message)
 └── templates/        file formats: task, run report, lesson
 ```

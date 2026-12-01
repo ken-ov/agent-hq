@@ -66,7 +66,7 @@ Use the smallest scopes that work: the agents act with these tokens.
 
 ## 5. Choose the agents
 
-The example config ships five agents; `scout` and `manager` start disabled.
+The example config ships eight agents; `scout`, `manager`, `code-reviewer` and `release-train` start disabled.
 
 | Agent | Kind | Runs when | Does |
 |---|---|---|---|
@@ -75,6 +75,9 @@ The example config ships five agents; `scout` and `manager` start disabled.
 | `supervisor` | reviewer | builders have new runs; 12:30, 20:30 | grades runs, sends misses back, writes lessons |
 | `scout` | builder | 14:00 | reads outside sources, writes proposals only |
 | `manager` | manager | every 240 min | re-routes stuck work |
+| `code-reviewer` | builder | hourly, when a PR waits for its review | checks the task's expectations, then a reverse review (off by default) |
+| `release-train` | builder | 10:00, 16:00 | ships verified tasks, smoke check, watch (off by default) |
+| `evolve` | builder | every 12 h, when the judge has open fixes | one measured playbook change; worse ones are reverted |
 
 Each agent's procedure is `playbook/agents/<id>.md`. Edit it like any document.
 

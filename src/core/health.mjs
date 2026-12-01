@@ -17,6 +17,7 @@ export const STAGES = [
   { id: 'build', title: 'Build', does: 'works tasks end to end, with evidence' },
   { id: 'review', title: 'Independent review', does: 'grades finished runs; a miss goes back to its builder' },
   { id: 'release', title: 'Release', does: 'ships, announces, watches after the release' },
+  { id: 'evolve', title: 'Evolve', does: 'turns the judge\'s fixes into one measured change; reverts what made it worse' },
 ];
 export function stageOf(agent) {
   if (agent.stage && STAGES.some((s) => s.id === agent.stage)) return agent.stage;
