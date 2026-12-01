@@ -166,6 +166,7 @@ async function doctor() {
     const settings = join(HOME, '.claude/settings.json');
     ok('guard hook registered', existsSync(settings) && readFileSync(settings, 'utf8').includes('hooks/guard.mjs'), 'run `hq init`');
     const env = loadEnv();
+    if (cfg.runner.type === 'claude-code' && !env.CLAUDE_CODE_OAUTH_TOKEN && !env.ANTHROPIC_API_KEY) warn('no CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in .env', 'a service-run `claude -p` cannot use your terminal login: run `claude setup-token` and put the token in .env');
     if (!env.HQ_WEB_PASSWORD) warn('HQ_WEB_PASSWORD is not set', 'the board works on localhost only; set it before a Cloudflare Tunnel');
   }
   print(checks.join('\n'));
