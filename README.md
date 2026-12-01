@@ -107,7 +107,7 @@ What none of them is built around, and agent-hq is:
 - **Self-improvement under fences.** Agents may change how the team works, never how it is measured or fenced. Every change is measured and reverted if it made things worse.
 - **Zero dependencies, local-first.** Node and a SQLite file. Your data never leaves `workspace/` unless an adapter sends it.
 
-Use them together: any CLI agent, including one those tools drive, can be an agent-hq runner.
+They are not exclusive: agent-hq drives the same CLI agents (Claude Code, Codex) these tools run.
 
 ## Screenshots
 
