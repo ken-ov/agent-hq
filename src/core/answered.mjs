@@ -1,4 +1,5 @@
-// Does a chat conversation still wait on the owner? A small model reads it. The fixed inbox rules only see a reply by the owner
+// Does a chat conversation still wait on the owner? A small model reads it. It also reads whatever another fixed rule only guessed
+// (a team post with no bug word, an untagged comment on an issue the owner filed, mail from an address that reads automatic). The fixed inbox rules only see a reply by the owner
 // inside the same thread after the ask; they cannot tell an answer given in another message of the channel, a teammate's
 // "updated, thanks" after editing their message, or a line that only mentions the owner. So:
 //   - every open ask whose conversation holds a word from the owner, and every `unsure` item (a rule guessed), is read once by
@@ -49,12 +50,43 @@ export function parseVerdict(raw = '', text = '') {
   return { ok: true, verdict: { waiting: v.waiting, why: norm(v.why).slice(0, 240), quote: quote.slice(0, 240), confidence, close: !v.waiting && grounded && confidence >= MIN_CONFIDENCE } };
 }
 
-/** Open and unsure chat asks, unsure first. */
-export const pending = () => all("SELECT * FROM items WHERE status IN ('open', 'drafted', 'unsure') AND kind = 'ask' AND thread IS NOT NULL ORDER BY status = 'unsure' DESC, at");
+/**
+ * Pure: an issue comment as the model reads it. issue = { key, title, state, assignee_name }, comments oldest first
+ * [{ id, author, author_name, body, at }], askId = the flagged comment.
+ */
+export function issueContext({ issue = {}, comments = [], askId = null, owner, filedByOwner = false, why = null, max = 12 }) {
+  const shown = comments.slice(-max);
+  const line = (c) => `${c.id === askId ? '>>> ASK ' : ''}[${hm(c.at)}] ${c.author === owner ? 'OWNER' : c.author_name ?? c.author}: ${norm(c.body).slice(0, 1200)}`;
+  const parts = ['## The issue', `${issue.key ?? ''} ${norm(issue.title)}`.trim(), `state: ${issue.state ?? '?'} · assignee: ${issue.assignee_name ?? issue.assignee ?? 'nobody'}${filedByOwner ? ' · filed by the OWNER' : ''}`, '',
+    `## Comments, oldest first (UTC)${comments.length > shown.length ? ` (the last ${shown.length} of ${comments.length})` : ''}`, ...shown.map(line)];
+  if (why) parts.push('', '## Why a script could not decide', why);
+  return { text: parts.join('\n'), ownerWrote: comments.some((c) => c.author === owner) };
+}
+/** Pure: a mail as the model reads it: sender, text, and the earlier mails of its thread. */
+export function mailContext({ mail = {}, earlier = [], why = null }) {
+  const one = (m) => `[${hm(m.at)}] from ${norm(m.author_name ? `${m.author_name} <${m.author}>` : m.author)}: ${norm(m.text).slice(0, 800)}`;
+  const parts = ["## The mail (in the owner's inbox)", `>>> ASK ${one(mail)}`];
+  if (earlier.length) parts.push('', '## Earlier mails of the same thread, oldest first', ...earlier.slice(-8).map(one));
+  if (why) parts.push('', '## Why a script could not decide', why);
+  return { text: parts.join('\n'), ownerWrote: false };
+}
+
+/** Open chat asks, and every item a rule was unsure about (an ask, a team post, an issue comment, a mail); unsure first. */
+export const pending = () => all("SELECT * FROM items WHERE (status IN ('open', 'drafted') AND kind = 'ask' AND thread IS NOT NULL) OR status = 'unsure' ORDER BY status = 'unsure' DESC, at");
 
 /** The conversation of one item, from the store. */
 export function read(cfg, it) {
   const owner = cfg.owner.ids?.[it.source] ?? '-';
+  const done = (build, args, empty) => { const c = build(args); return { ...c, input: it.status === 'unsure' ? build({ ...args, why: it.reason }).text : c.text, empty, hash: createHash('sha1').update(c.text).digest('hex') }; };
+  if (it.kind === 'comment') {
+    const c = get('SELECT * FROM comments WHERE source = ? AND id = ?', it.source, it.ref.split(':').slice(2).join(':'));
+    const issue = c && get('SELECT * FROM issues WHERE source = ? AND key = ?', it.source, c.issue_key);
+    return done(issueContext, { issue: issue ?? {}, comments: c ? all('SELECT * FROM comments WHERE source = ? AND issue_key = ? ORDER BY at', it.source, c.issue_key) : [], askId: c?.id, owner, filedByOwner: issue?.author === owner }, !c);
+  }
+  if (it.kind === 'mail') {
+    const m = get("SELECT * FROM messages WHERE source = ? AND id = ? AND kind = 'mail'", it.source, it.ref.split(':').slice(2).join(':'));
+    return done(mailContext, { mail: m ?? {}, earlier: m ? all("SELECT * FROM messages WHERE source = ? AND kind = 'mail' AND thread = ? AND id != ? AND at <= ? ORDER BY at", it.source, m.thread, m.id, m.at) : [] }, !m);
+  }
   const askId = it.ref.split(':').slice(2).join(':');
   const thread = all('SELECT * FROM messages WHERE source = ? AND thread = ? ORDER BY at', it.source, it.thread);
   const ask = thread.find((m) => m.id === askId);

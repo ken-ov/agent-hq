@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Inbox rules hand over every guess, not only chat replies: an untagged direct message, a follow-up to an unanswered tag, an answer the owner gave to someone else in the thread, a team post with no bug word, an untagged comment on an issue the owner filed or wrote on, and mail from an address that only reads automatic (no-reply, notifications@) are `unsure` items the answered judge reads. A comment that mentions the owner (`@handle` or a profile link) is now an item on any issue.
 - Sessions in the store: every job is a session row from the queue on (`in-queue`, `pending`, `in-process`, `done`, `stuck`, `failed`, `killed`) with its prompt, linked tasks and condensed conversation. The board gets a Sessions page (search, status filter, sort, newest first) and a drawer; open tasks list their sessions.
 
 ## 0.2.0 (2026-12-01)

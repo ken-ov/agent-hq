@@ -17,9 +17,14 @@ export const UNSURE_MAX_MIN = 20;
 /** The owner's later reply that reads like a holding line ("let me check"): the answer itself may still be owed. */
 export const holding = (text = '') => /^(?:ok\w*[,.! ]*)?(?:let me|i(?:'| wi)ll|will|gonna)\s+(?:check|look|see|take a look|get back)/i.test(text.replace(/<@[^>]+>/g, ' ').trim());
 
+/** A direct conversation with the owner: a Slack im id (D…), a group DM (mpdm-…), or a channel an adapter names "dm-…" / "@…". */
+export const direct = (channel = '') => /^(D[A-Z0-9]{8,}$|mpdm-|dm-|@)/.test(String(channel ?? ''));
+const tags = (x) => String(x.mentions ?? '').split(',').filter(Boolean);
+
 /**
  * Pure: what the fixed rules make of one message in its thread -> null (surely nothing for the owner), { reason } (surely an
- * item) or { reason, unsure } (a pattern guessed: a model reads it). thread = [{ id, author, text, at }], ctx = { owner, isTeammate(id) }.
+ * item) or { reason, unsure } (a pattern guessed: a model reads it). thread = [{ id, author, text, mentions, at }],
+ * ctx = { owner, isTeammate(id), dm: the channel is a direct conversation with the owner }.
  */
 export function replyVerdict(m, thread, ctx) {
   const text = (m.text ?? '').replace(/<@[^>]+>/g, '').trim();
@@ -28,14 +33,56 @@ export function replyVerdict(m, thread, ctx) {
   const tagged = mentions[0] === ctx.owner; const named = mentions.includes(ctx.owner);
   const before = thread.some((x) => x.author === ctx.owner && x.at < m.at);
   const after = thread.filter((x) => x.author === ctx.owner && x.at > m.at);
-  if (!named && !before) return null; // the owner is not in this conversation
-  if (thread.some((x) => x.author === m.author && x.at > m.at && !CLOSERS.test((x.text ?? '').trim()))) return null; // only a person's newest message is an item
+  const closer = (x) => CLOSERS.test((x.text ?? '').replace(/<@[^>]+>/g, '').trim());
+  if (thread.some((x) => x.author === m.author && x.at > m.at && !closer(x))) return null; // only a person's newest message is an item
+  if (!named && !before) {
+    // A direct message needs no tag; the owner's answer there is a later message of the channel, which only the model sees.
+    if (ctx.dm) return { unsure: true, reason: 'a direct message to you with no tag: an ask, or chat? (your answer may be a later message of the channel)' };
+    // "@owner the token expired" then "ping me when done": the newest line has no tag, the ask before it is still the owner's.
+    const owed = thread.some((x) => x.author === m.author && x.at < m.at && tags(x).includes(ctx.owner) && !closer(x) && !thread.some((k) => k.author === ctx.owner && k.at > x.at));
+    return owed ? { unsure: true, reason: 'follows a message by the same person that tagged you and that you have not answered: is that ask still open?' } : null; // else the owner is not in this conversation
+  }
   const base = tagged ? 'tagged you' : named ? 'names you after tagging someone else first' : 'continued a thread you wrote in';
-  if (after.length) return named && after.every((x) => holding(x.text)) ? { unsure: true, reason: `${base}; your later reply reads like a holding line: is the answer still owed?` } : null;
+  if (after.length) {
+    if (!named) return null;
+    if (after.every((x) => holding(x.text))) return { unsure: true, reason: `${base}; your later reply reads like a holding line: is the answer still owed?` };
+    // The owner wrote after it, but every one of those lines is tagged at someone else: this ask may be unanswered.
+    if (after.every((x) => tags(x)[0] && tags(x)[0] !== m.author)) return { unsure: true, reason: `${base}; your later replies in the thread are all addressed to someone else: was this one answered?` };
+    return null;
+  }
   if (tagged) return { reason: 'tagged you, no reply yet' };
   if (named) return { unsure: true, reason: `${base}: addressed to them, or also an ask for you?` };
   if (mentions.length) return null; // in the owner's thread, tagged at someone else
   return { unsure: true, reason: `${base}${ctx.isTeammate(m.author) ? '' : ', written by someone outside the team'}: a question for you, or only the conversation going on?` };
+}
+
+const PR_PING = /^\W*(prs?\s+for\s+re\w+|<?https?:\/\/\S+\/pull\/\d+\S*>?\s*$)/i; // a review request: the code host already tells its reviewers
+/**
+ * Pure: a teammate's top-level post -> null, { reason } (a bug word: surely a report) or { reason, unsure }.
+ * m = { text, mentions }, ctx = { owner, answered: someone replied in its thread }.
+ */
+export function bugVerdict(m, ctx) {
+  const text = (m.text ?? '').replace(/<@[^>]+>/g, '').trim();
+  if (ctx.answered || CLOSERS.test(text) || PR_PING.test(text)) return null;
+  if (tags(m).includes(ctx.owner)) return null; // an ask (replyVerdict): one item per message
+  if (BUG.test(text)) return { reason: 'bug report without a task or answer' };
+  return { unsure: true, reason: 'team post with no bug word and no answer: a problem report or an ask the team must act on, or only chat?' };
+}
+
+const reEsc = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * Pure: a comment by someone else on an open issue -> null, { reason } or { reason, unsure }.
+ * c = { body, assignee, issue_author }, ctx = { owner, handle, ownerCommented, newest: it is the issue's last comment }.
+ * A tracker writes a mention as "@handle" or as a link ".../profiles/handle".
+ */
+export function commentVerdict(c, ctx) {
+  const body = c.body ?? '';
+  if (c.assignee === ctx.owner) return { reason: 'comment on your issue, no answer yet' };
+  if (ctx.handle && new RegExp(`(^|[\\s(>])@${reEsc(ctx.handle)}(?![\\w.+])|/profiles/${reEsc(ctx.handle)}\\b`, 'i').test(body)) return { reason: 'comment that mentions you, no answer yet' };
+  if (c.issue_author !== ctx.owner && !ctx.ownerCommented) return null; // the owner neither filed nor wrote on this issue
+  if (!ctx.newest) return null; // a later comment carries the conversation
+  if (/(^|[\s(>])@[a-z][\w.]*|\/profiles\/[\w.]+/i.test(body)) return null; // tagged at someone else
+  return { unsure: true, reason: `comment on an issue you ${c.issue_author === ctx.owner ? 'filed for someone else' : 'commented on'}, with no tag: a status note, or a question you must answer?` };
 }
 
 /** Each rule returns rows { ref, role, kind, source, who, summary, link, reason, at, unsure? }. */
@@ -49,26 +96,42 @@ export const RULES = {
       .filter((m) => !isOwner(cfg, m.source, m.author))
       .flatMap((m) => {
         const owner = cfg.owner.ids?.[m.source] ?? '-';
-        const thread = all('SELECT id, author, text, at FROM messages WHERE source = ? AND thread = ? ORDER BY at', m.source, m.thread);
-        const v = replyVerdict(m, thread, { owner, isTeammate: (id) => isTeammate(cfg, m.source, id) });
+        const thread = all('SELECT id, author, text, mentions, at FROM messages WHERE source = ? AND thread = ? ORDER BY at', m.source, m.thread);
+        const v = replyVerdict(m, thread, { owner, isTeammate: (id) => isTeammate(cfg, m.source, id), dm: direct(m.channel) });
         if (!v) return [];
         return [{ ref: `ask:${m.source}:${m.id}`, role: 'pm', kind: 'ask', source: m.source, who: m.author_name ?? m.author, summary: m.text, link: m.url, reason: v.reason, at: m.at, channel: m.channel, thread: m.thread, ...(v.unsure ? { unsure: true } : {}) }];
       });
   },
-  /** A teammate reports a bug in chat and nobody answered in the thread yet: it needs a task. */
+  /**
+   * A teammate's top-level post that nobody answered in its thread yet. A bug word makes it surely a report that needs a task;
+   * without one the rule cannot tell a report ("the listing page is blank") from chat, so the judge reads it.
+   */
   bug(cfg, since) {
     return all(`SELECT * FROM messages WHERE kind = 'chat' AND at > ? AND thread = id ORDER BY at`, since)
-      .filter((m) => BUG.test(m.text) && (isTeammate(cfg, m.source, m.author) || !Object.keys(cfg.team).length))
-      .filter((m) => !get('SELECT 1 FROM messages WHERE source = ? AND thread = ? AND id != ?', m.source, m.thread, m.id))
-      .map((m) => ({ ref: `bug:${m.source}:${m.id}`, role: 'ta', kind: 'bug', source: m.source, who: m.author_name ?? m.author, summary: m.text, link: m.url, reason: 'bug report without a task or answer', at: m.at, channel: m.channel, thread: m.thread }));
+      .filter((m) => (isTeammate(cfg, m.source, m.author) || !Object.keys(cfg.team).length) && !isOwner(cfg, m.source, m.author))
+      .flatMap((m) => {
+        const v = bugVerdict(m, { owner: cfg.owner.ids?.[m.source] ?? '-', answered: Boolean(get('SELECT 1 FROM messages WHERE source = ? AND thread = ? AND id != ?', m.source, m.thread, m.id)) });
+        if (!v) return [];
+        return [{ ref: `bug:${m.source}:${m.id}`, role: 'ta', kind: 'bug', source: m.source, who: m.author_name ?? m.author, summary: m.text, link: m.url, reason: v.reason, at: m.at, channel: m.channel, thread: m.thread, ...(v.unsure ? { unsure: true } : {}) }];
+      });
   },
-  /** Someone commented on an issue assigned to the owner after the owner's last comment. */
+  /**
+   * Someone commented on an issue after the owner's last comment. Surely the owner's: the issue is assigned to them, or the
+   * comment mentions them. A comment on an issue the owner filed or wrote on, tagging nobody, is a guess: mostly a status note.
+   */
   comment(cfg, since) {
-    return all(`SELECT c.*, i.title, i.url, i.assignee FROM comments c JOIN issues i ON i.source = c.source AND i.key = c.issue_key
+    return all(`SELECT c.*, i.title, i.url, i.assignee, i.author AS issue_author FROM comments c JOIN issues i ON i.source = c.source AND i.key = c.issue_key
       WHERE c.at > ? AND i.state_type NOT IN ('completed', 'canceled') ORDER BY c.at`, since)
-      .filter((c) => isOwner(cfg, c.source, c.assignee) && !isOwner(cfg, c.source, c.author))
-      .filter((c) => !get('SELECT 1 FROM comments WHERE source = ? AND issue_key = ? AND at > ? AND author = ?', c.source, c.issue_key, c.at, cfg.owner.ids?.[c.source] ?? '-'))
-      .map((c) => ({ ref: `comment:${c.source}:${c.id}`, role: 'pm', kind: 'comment', source: c.source, who: c.author_name ?? c.author, summary: `${c.issue_key} ${c.title}: ${c.body}`, link: c.url, reason: 'comment on your issue, no answer yet', at: c.at }));
+      .filter((c) => !isOwner(cfg, c.source, c.author))
+      .flatMap((c) => {
+        const owner = cfg.owner.ids?.[c.source] ?? '-';
+        if (get('SELECT 1 FROM comments WHERE source = ? AND issue_key = ? AND at > ? AND author = ?', c.source, c.issue_key, c.at, owner)) return [];
+        const v = commentVerdict(c, { owner, handle: get('SELECT handle FROM people WHERE source = ? AND ext_id = ?', c.source, owner)?.handle,
+          ownerCommented: Boolean(get('SELECT 1 FROM comments WHERE source = ? AND issue_key = ? AND author = ?', c.source, c.issue_key, owner)),
+          newest: !get('SELECT 1 FROM comments WHERE source = ? AND issue_key = ? AND at > ?', c.source, c.issue_key, c.at) });
+        if (!v) return [];
+        return [{ ref: `comment:${c.source}:${c.id}`, role: 'pm', kind: 'comment', source: c.source, who: c.author_name ?? c.author, summary: `${c.issue_key} ${c.title}: ${c.body}`, link: c.url, reason: v.reason, at: c.at, ...(v.unsure ? { unsure: true } : {}) }];
+      });
   },
   /** A new issue nobody owns yet. */
   triage(cfg, since) {
@@ -81,11 +144,18 @@ export const RULES = {
     return all(`SELECT * FROM alerts WHERE status = 'open'`)
       .map((a) => ({ ref: `alert:${a.source}:${a.id}`, role: 'devops', kind: 'alert', source: a.source, who: a.project, summary: `${a.id} ${a.title} (${a.count}x)`, link: a.url, reason: `${a.level ?? 'alert'} open since ${a.first_seen?.slice(0, 16).replace('T', ' ') ?? '?'} UTC`, at: a.last_seen }));
   },
-  /** Unread mail from a person (not a no-reply sender). */
+  /**
+   * Unread mail. From a person: an item. From an address that only reads automatic (no-reply, notifications@): a guess, because a
+   * security alert, a failed payment and a vendor's answer to the owner's own ticket come from such addresses too.
+   */
   mail(cfg, since) {
     return all(`SELECT * FROM messages WHERE kind = 'mail' AND unread = 1 AND at > ?`, since)
-      .filter((m) => !/no-?reply|notifications?@|mailer-daemon/i.test(m.author ?? ''))
-      .map((m) => ({ ref: `mail:${m.source}:${m.id}`, role: 'pm', kind: 'mail', source: m.source, who: m.author_name ?? m.author, summary: m.text, link: m.url, reason: 'unread mail from a person', at: m.at }));
+      .filter((m) => !/mailer-daemon/i.test(m.author ?? ''))
+      .map((m) => {
+        const auto = /no-?reply|notifications?@/i.test(m.author ?? '');
+        return { ref: `mail:${m.source}:${m.id}`, role: 'pm', kind: 'mail', source: m.source, who: m.author_name ?? m.author, summary: m.text, link: m.url, at: m.at, thread: m.thread,
+          reason: auto ? 'mail from an address that reads automatic: bulk mail, or something you must act on (a security alert, billing, a reply to your request)?' : 'unread mail from a person', ...(auto ? { unsure: true } : {}) };
+      });
   },
 };
 

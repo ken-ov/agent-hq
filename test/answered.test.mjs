@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { loadConfig } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
 import { run, get } from '../src/core/store.mjs';
-import { derive, openItems, item, replyVerdict, holding, UNSURE_MAX_MIN, waitingThreads } from '../src/core/inbox.mjs';
-import { context, parseVerdict, judgeAnswered, answeredDue } from '../src/core/answered.mjs';
+import { derive, openItems, item, replyVerdict, bugVerdict, commentVerdict, direct, holding, UNSURE_MAX_MIN, waitingThreads } from '../src/core/inbox.mjs';
+import { context, issueContext, mailContext, parseVerdict, judgeAnswered, answeredDue } from '../src/core/answered.mjs';
 
 const cfg = loadConfig();
 const s = sinkFor('demo');
@@ -97,4 +97,72 @@ test('an ask met in another channel is read with that channel and closed; an uns
   assert.equal(item('ask:demo:e1').status, 'done');
   assert.match(item('ask:demo:e1').note, /read by sonnet/);
   assert.equal(context({ owner: O, thread: [{ id: 'a', author: 'u-x', text: 'q', at: '1' }], elsewhere: [{ id: 'b', author: O, text: 'a post', at: '2' }] }).ownerWrote, false);
+});
+
+test('the reply rule hands over three more guesses: an untagged direct message, a follow-up to an unanswered tag, an answer given to someone else', () => {
+  const dmCtx = { ...ctx, dm: true };
+  const q = m('1', 'u-alice', 'how long has Bao been on the project?', '2');
+  assert.match(replyVerdict(q, [q], dmCtx).reason, /direct message/);
+  assert.equal(replyVerdict(q, [q], dmCtx).unsure, true);
+  assert.equal(replyVerdict(q, [q], ctx), null);
+  assert.equal(replyVerdict(m('2', 'u-alice', 'thanks', '2'), [], dmCtx), null);
+  assert.ok(direct('D0123ABCDEF') && direct('mpdm-a--b-1') && direct('dm-tien') && !direct('#team') && !direct('DEPLOYS'));
+  const ask = m('3', 'u-alice', '<@u-owner> the token expired, can you renew it?', '2', O); const more = m('4', 'u-alice', 'ping me when it is done, I will port the build', '3');
+  assert.equal(replyVerdict(ask, [ask, more], ctx), null);
+  assert.match(replyVerdict(more, [ask, more], ctx).reason, /tagged you and that you have not answered/);
+  assert.equal(replyVerdict(more, [ask, more, m('5', O, 'renewed', '4')], ctx), null);
+  const cost = m('6', 'u-alice', '<@u-owner> does this setting cost more?', '2', O);
+  assert.match(replyVerdict(cost, [cost, m('7', O, '<@u-bob> RC is back, please retest', '3', 'u-bob')], ctx).reason, /addressed to someone else/);
+  assert.equal(replyVerdict(cost, [cost, m('7', O, 'no extra cost', '3')], ctx), null);
+});
+
+test('a team post, an issue comment and a mail: sure where the rule can be, unsure where it only guesses', () => {
+  const b = (text, over = {}, mentions = '') => bugVerdict({ text, mentions }, { owner: O, answered: false, ...over });
+  assert.deepEqual(b('Login is broken on mobile'), { reason: 'bug report without a task or answer' });
+  assert.equal(b('the listing page is blank on prod').unsure, true);
+  assert.equal(b('PR for review + approve: https://github.com/acme/web/pull/12'), null);
+  assert.equal(b('the listing page is blank', { answered: true }), null);
+  assert.equal(b('<@u-owner> the listing page is blank', {}, O), null);
+  const c = (body, o = {}, x = {}) => commentVerdict({ body, assignee: 'u-alice', issue_author: O, ...o }, { owner: O, handle: 'sam', ownerCommented: false, newest: true, ...x });
+  assert.equal(c('status', { assignee: O }).unsure, undefined);
+  assert.match(c('https://tracker.example/acme/profiles/sam back to backlog', { issue_author: 'u-x' }).reason, /mentions you/);
+  assert.match(c('@sam please check', { issue_author: 'u-x' }).reason, /mentions you/);
+  assert.equal(c('On point 5: which reports does the data team run?').unsure, true);
+  assert.equal(c('Verified on staging', { issue_author: 'u-x' }, { ownerCommented: true }).unsure, true);
+  assert.equal(c('@bao I updated it, please test again'), null);
+  assert.equal(c('Verified on staging', { issue_author: 'u-x' }), null);
+  assert.equal(c('an older note', {}, { newest: false }), null);
+  assert.equal(c('mail sam+test@example.com created', { issue_author: 'u-x' }), null);
+  const ic = issueContext({ issue: { key: 'K-9', title: 'Test accounts', state: 'In Progress', assignee_name: 'Alice' }, owner: O, askId: 'b', why: 'a guess', comments: [{ id: 'a', author: O, body: 'reuse the preview list', at: '2026-01-01T04:00:00Z' }, { id: 'b', author: 'u-alice', author_name: 'Alice', body: 'On point 5: which reports?', at: '2026-01-01T06:03:00Z' }] });
+  assert.match(ic.text, /## The issue\nK-9 Test accounts[\s\S]*OWNER: reuse the preview list\n>>> ASK \[01-01 06:03\] Alice: On point 5[\s\S]*## Why a script could not decide\na guess/);
+  const mc = mailContext({ mail: { author: 'no-reply@accounts.example.com', text: 'Critical security alert: saved passwords found online', at: '2026-01-02T01:00:00Z' }, earlier: [{ author: 'no-reply@accounts.example.com', text: 'New sign-in', at: '2026-01-01T01:00:00Z' }] });
+  assert.match(mc.text, /## The mail[\s\S]*>>> ASK[^\n]*no-reply@accounts\.example\.com: Critical security alert[\s\S]*## Earlier mails of the same thread[\s\S]*New sign-in/);
+});
+
+test('an unsure comment and an unsure mail stay hidden until read: settled is done with the reason, the one that needs the owner opens, nothing is read twice', async () => {
+  s.issue({ key: 'K-20', title: 'Test accounts', stateType: 'started', assignee: 'u-alice', author: O, createdAt: minutesAgo(900), updatedAt: minutesAgo(5) });
+  s.comment({ id: 'k20a', issueKey: 'K-20', author: O, body: 'reuse the preview list', at: minutesAgo(90) });
+  s.comment({ id: 'k20b', issueKey: 'K-20', author: 'u-alice', body: 'On point 5: which reports does the data team run, and do they read the DB with SQL?', at: minutesAgo(60) });
+  s.issue({ key: 'K-21', title: 'Soil map', stateType: 'started', assignee: 'u-alice', author: O, createdAt: minutesAgo(900), updatedAt: minutesAgo(5) });
+  s.comment({ id: 'k21a', issueKey: 'K-21', author: 'u-alice', body: 'Verified on staging, build 1104: 0 error lines in 24 h', at: minutesAgo(50) });
+  s.message({ kind: 'mail', id: 'um1', author: 'no-reply@lounge.example', text: 'Daily digest: here is what members posted today', unread: true, at: minutesAgo(40) });
+  s.message({ kind: 'mail', id: 'um2', author: 'no-reply@accounts.example.com', text: 'Critical security alert: some of your saved passwords were found online', unread: true, at: minutesAgo(30) });
+  derive(cfg);
+  const mine = ['comment:demo:k20b', 'comment:demo:k21a', 'mail:demo:um1', 'mail:demo:um2'];
+  assert.deepEqual(mine.map((r) => item(r).status), ['unsure', 'unsure', 'unsure', 'unsure']);
+  assert.ok(!openItems().some((i) => mine.includes(i.ref)));
+  const calls = [];
+  const runner = { ask: async ({ input }) => { calls.push(input); const settled = /Verified on staging|Daily digest/.test(input.split('## Why')[0]) && !/which reports/.test(input);
+    return { text: JSON.stringify(settled ? { waiting: false, why: 'nothing is asked', quote: /Verified/.test(input) ? '0 error lines in 24 h' : 'here is what members posted today', confidence: 0.95 } : { waiting: true, why: 'it needs the owner', quote: 'x', confidence: 0.9 }) }; } };
+  await judgeAnswered(cfg, runner);
+  const read = calls.filter((c) => /which reports|Verified on staging|Daily digest|saved passwords/.test(c));
+  assert.equal(read.length, 4);
+  assert.ok(read.every((c) => /## Why a script could not decide/.test(c)));
+  assert.deepEqual(mine.map((r) => item(r).status), ['open', 'done', 'done', 'open']);
+  assert.match(item('comment:demo:k20b').reason, /haiku read it: it needs the owner/);
+  assert.match(item('comment:demo:k21a').note, /nothing is asked.*read by haiku/);
+  const n = calls.length; await judgeAnswered(cfg, runner);
+  assert.equal(calls.length, n);
+  derive(cfg);
+  assert.equal(item('mail:demo:um1').status, 'done');
 });
