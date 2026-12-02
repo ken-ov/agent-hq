@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS session_tasks (session_id TEXT NOT NULL, task_key TEX
 CREATE INDEX IF NOT EXISTS session_tasks_key ON session_tasks (task_key);
 CREATE TABLE IF NOT EXISTS session_messages (
   session_id TEXT NOT NULL, idx INTEGER NOT NULL, role TEXT NOT NULL, kind TEXT NOT NULL, text TEXT, at TEXT, PRIMARY KEY (session_id, idx));
+CREATE TABLE IF NOT EXISTS answered (
+  ref TEXT PRIMARY KEY, hash TEXT NOT NULL, waiting INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0, why TEXT, quote TEXT, confidence REAL, model TEXT, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, channel TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT, at TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (ref UNINDEXED, source UNINDEXED, body);
@@ -60,7 +62,7 @@ export function open(file = dbFile()) {
 }
 
 // Columns added after a table first shipped: an older store gets them on open. Append only.
-const COLUMNS = [['jobs', 'tokens', 'INTEGER'], ['jobs', 'trace', 'TEXT']];
+const COLUMNS = [['jobs', 'tokens', 'INTEGER'], ['jobs', 'trace', 'TEXT'], ['messages', 'edited', 'TEXT']];
 function migrate(d) {
   for (const [table, col, type] of COLUMNS) {
     const have = d.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);

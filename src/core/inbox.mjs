@@ -9,15 +9,51 @@ const DAY = 864e5;
 const CLOSERS = /^(ok(ay)?|thanks?|thank you|thx|done|got it|noted|great|cool|nice|lgtm|👍|🙏|✅)[.!\s]*$/i;
 const BUG = /\b(bug|broken|error|crash(es|ed)?|fails?|failing|exception|500|not working|does nothing)\b/i;
 
-/** Each rule returns rows { ref, role, kind, source, who, summary, link, reason, at }. */
+// A fixed rule decides only what it is sure of: a pattern that does not understand a message hands it to a model, it never drops
+// it in silence. A branch that is a guess yields the item as `unsure` with the rule that guessed: not listed, starts no agent. The
+// answered judge (answered.mjs, a small model) reads the conversation and opens or closes it. No verdict within UNSURE_MAX_MIN
+// (a usage limit, STOP, no runner that can ask) = it opens by itself.
+export const UNSURE_MAX_MIN = 20;
+/** The owner's later reply that reads like a holding line ("let me check"): the answer itself may still be owed. */
+export const holding = (text = '') => /^(?:ok\w*[,.! ]*)?(?:let me|i(?:'| wi)ll|will|gonna)\s+(?:check|look|see|take a look|get back)/i.test(text.replace(/<@[^>]+>/g, ' ').trim());
+
+/**
+ * Pure: what the fixed rules make of one message in its thread -> null (surely nothing for the owner), { reason } (surely an
+ * item) or { reason, unsure } (a pattern guessed: a model reads it). thread = [{ id, author, text, at }], ctx = { owner, isTeammate(id) }.
+ */
+export function replyVerdict(m, thread, ctx) {
+  const text = (m.text ?? '').replace(/<@[^>]+>/g, '').trim();
+  if (CLOSERS.test(text)) return null;
+  const mentions = String(m.mentions ?? '').split(',').filter(Boolean);
+  const tagged = mentions[0] === ctx.owner; const named = mentions.includes(ctx.owner);
+  const before = thread.some((x) => x.author === ctx.owner && x.at < m.at);
+  const after = thread.filter((x) => x.author === ctx.owner && x.at > m.at);
+  if (!named && !before) return null; // the owner is not in this conversation
+  if (thread.some((x) => x.author === m.author && x.at > m.at && !CLOSERS.test((x.text ?? '').trim()))) return null; // only a person's newest message is an item
+  const base = tagged ? 'tagged you' : named ? 'names you after tagging someone else first' : 'continued a thread you wrote in';
+  if (after.length) return named && after.every((x) => holding(x.text)) ? { unsure: true, reason: `${base}; your later reply reads like a holding line: is the answer still owed?` } : null;
+  if (tagged) return { reason: 'tagged you, no reply yet' };
+  if (named) return { unsure: true, reason: `${base}: addressed to them, or also an ask for you?` };
+  if (mentions.length) return null; // in the owner's thread, tagged at someone else
+  return { unsure: true, reason: `${base}${ctx.isTeammate(m.author) ? '' : ', written by someone outside the team'}: a question for you, or only the conversation going on?` };
+}
+
+/** Each rule returns rows { ref, role, kind, source, who, summary, link, reason, at, unsure? }. */
 export const RULES = {
-  /** A chat message that tags the owner, with no later message from the owner in that thread. */
+  /**
+   * A chat message that tags the owner, or continues a thread the owner wrote in, with no real answer from the owner after it.
+   * The rule decides only what it is sure of (replyVerdict); a guess is an `unsure` item the answered judge reads.
+   */
   mention(cfg, since) {
     return all(`SELECT * FROM messages WHERE kind = 'chat' AND at > ? ORDER BY at`, since)
-      .filter((m) => m.mentions.split(',').some((id) => isOwner(cfg, m.source, id)) && !isOwner(cfg, m.source, m.author))
-      .filter((m) => !CLOSERS.test(m.text.replace(/<@[^>]+>/g, '').trim()))
-      .filter((m) => !get('SELECT 1 FROM messages WHERE source = ? AND thread = ? AND at > ? AND author = ?', m.source, m.thread, m.at, cfg.owner.ids?.[m.source] ?? '-'))
-      .map((m) => ({ ref: `ask:${m.source}:${m.id}`, role: 'pm', kind: 'ask', source: m.source, who: m.author_name ?? m.author, summary: m.text, link: m.url, reason: 'tagged you, no reply yet', at: m.at, channel: m.channel, thread: m.thread }));
+      .filter((m) => !isOwner(cfg, m.source, m.author))
+      .flatMap((m) => {
+        const owner = cfg.owner.ids?.[m.source] ?? '-';
+        const thread = all('SELECT id, author, text, at FROM messages WHERE source = ? AND thread = ? ORDER BY at', m.source, m.thread);
+        const v = replyVerdict(m, thread, { owner, isTeammate: (id) => isTeammate(cfg, m.source, id) });
+        if (!v) return [];
+        return [{ ref: `ask:${m.source}:${m.id}`, role: 'pm', kind: 'ask', source: m.source, who: m.author_name ?? m.author, summary: m.text, link: m.url, reason: v.reason, at: m.at, channel: m.channel, thread: m.thread, ...(v.unsure ? { unsure: true } : {}) }];
+      });
   },
   /** A teammate reports a bug in chat and nobody answered in the thread yet: it needs a task. */
   bug(cfg, since) {
@@ -63,17 +99,30 @@ export function derive(cfg, { days = 14, now = Date.now() } = {}) {
   tx(() => {
     for (const f of found) {
       const row = get('SELECT status FROM items WHERE ref = ?', f.ref);
+      if (row?.status === 'unsure' && !f.unsure) { promote(f.ref, 'the rule is sure now'); opened++; continue; }
       if (row) continue;
       const id = (get('SELECT max(id) AS n FROM items')?.n ?? 0) + 1;
-      upsert('items', { ref: f.ref, id, role: f.role, kind: f.kind, source: f.source, who: f.who, summary: (f.summary ?? '').slice(0, 600), link: f.link, reason: f.reason, channel: f.channel ?? null, thread: f.thread ?? null, at: f.at, status: 'open', updated: new Date(now).toISOString() }, 'ref');
-      opened++;
+      upsert('items', { ref: f.ref, id, role: f.role, kind: f.kind, source: f.source, who: f.who, summary: (f.summary ?? '').slice(0, 600), link: f.link, reason: f.reason, channel: f.channel ?? null, thread: f.thread ?? null, at: f.at, status: f.unsure ? 'unsure' : 'open', updated: new Date(now).toISOString() }, 'ref');
+      if (!f.unsure) opened++;
     }
-    for (const r of all("SELECT ref FROM items WHERE status = 'open'")) {
+    // Nobody read an unsure item in time: it opens. A guess never ends in silence.
+    for (const r of all("SELECT ref FROM items WHERE status = 'unsure' AND updated < ?", new Date(now - UNSURE_MAX_MIN * 60e3).toISOString())) { promote(r.ref, 'no model verdict in time'); opened++; }
+    for (const r of all("SELECT ref FROM items WHERE status IN ('open', 'unsure')")) {
       if (!live.has(r.ref)) { run("UPDATE items SET status = 'resolved', updated = ? WHERE ref = ?", new Date(now).toISOString(), r.ref); resolved++; }
     }
   });
   return { opened, resolved, open: get("SELECT count(*) AS n FROM items WHERE status IN ('open', 'drafted')").n };
 }
+
+/** An unsure item becomes a real one, with a fresh id (it is new to every reader) and why. */
+export function promote(ref, why) {
+  const i = get('SELECT status, reason FROM items WHERE ref = ?', ref);
+  if (i?.status !== 'unsure') return false;
+  run("UPDATE items SET status = 'open', id = ?, reason = ?, updated = ? WHERE ref = ?", (get('SELECT max(id) AS n FROM items')?.n ?? 0) + 1, `${i.reason} · ${why}`.slice(0, 500), new Date().toISOString(), ref);
+  return true;
+}
+/** The threads open or unsure items of one source wait on: its adapter reads them again on the next sync. */
+export const waitingThreads = (source) => all("SELECT DISTINCT thread FROM items WHERE status IN ('open', 'drafted', 'unsure') AND source = ? AND thread IS NOT NULL", source).map((r) => r.thread);
 
 export const openItems = ({ role } = {}) =>
   all(`SELECT * FROM items WHERE status IN ('open', 'drafted') ${role ? 'AND role = ?' : ''} ORDER BY at DESC`, ...(role ? [role] : []));

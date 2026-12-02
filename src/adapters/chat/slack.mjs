@@ -27,7 +27,7 @@ export default defineAdapter({
     const save = (channel, m) => sink.message({
       id: `${channel}:${m.ts}`, channel, thread: `${channel}:${m.thread_ts ?? m.ts}`, author: m.user ?? m.bot_id, authorName: m.username,
       text: [m.text, ...(m.attachments ?? []).map((a) => a.text ?? a.fallback)].filter(Boolean).join('\n'),
-      mentions: [...(m.text ?? '').matchAll(/<@([A-Z0-9]+)>/g)].map((x) => x[1]), at: iso(Number(m.ts)),
+      mentions: [...(m.text ?? '').matchAll(/<@([A-Z0-9]+)>/g)].map((x) => x[1]), at: iso(Number(m.ts)), edited: m.edited?.ts ? iso(Number(m.edited.ts)) : null,
       url: workspaceUrl ? `${workspaceUrl}archives/${channel}/p${m.ts.replace('.', '')}${m.thread_ts ? `?thread_ts=${m.thread_ts}` : ''}` : null,
     });
 
@@ -83,13 +83,32 @@ export default defineAdapter({
       return { channel, messages: b.messages.length, replies };
     }
 
+    const WATCH_EVERY_MIN = 5;
+    /**
+     * The threads open inbox items wait on are read again on every sync, at most every WATCH_EVERY_MIN each: a reply that was
+     * edited does not move latest_reply, so the incremental read above never sees it (an edit is often the answer to a remark).
+     */
+    async function syncWaiting(threads = []) {
+      let n = 0;
+      for (const t of threads) {
+        const [channel, ts] = String(t).split(':');
+        if (!isId(channel) || !/^\d+\.\d+$/.test(ts ?? '')) continue;
+        if (Date.now() / 1000 - Number(kv(`slack:watch:${t}`) ?? 0) < WATCH_EVERY_MIN * 60) continue;
+        const r = await api('conversations.replies', { channel, ts, limit: 200 }).catch(() => null);
+        r?.messages?.forEach((x) => save(channel, x));
+        kv(`slack:watch:${t}`, Date.now() / 1000);
+        n++;
+      }
+      return n;
+    }
+
     return {
-      async sync() {
+      async sync({ waiting } = {}) {
         if (!workspaceUrl) workspaceUrl = kv('slack:url', (await api('auth.test')).url);
         const users = await syncUsers();
         const channels = [];
         for (const c of await channelIds()) channels.push(await syncChannel(c));
-        return { users, channels };
+        return { users, channels, waiting: await syncWaiting(waiting) };
       },
       async post({ channel, thread, text }) {
         const b = await api('chat.postMessage', { channel: await resolve(channel), text, ...(thread && { thread_ts: thread.split(':').pop() }) }, true);

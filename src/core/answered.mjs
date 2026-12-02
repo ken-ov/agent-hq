@@ -1,0 +1,110 @@
+// Does a chat conversation still wait on the owner? A small model reads it. The fixed inbox rules only see a reply by the owner
+// inside the same thread after the ask; they cannot tell an answer given in another message of the channel, a teammate's
+// "updated, thanks" after editing their message, or a line that only mentions the owner. So:
+//   - every open ask whose conversation holds a word from the owner, and every `unsure` item (a rule guessed), is read once by
+//     one tool-less call of a small model (runner.ask), and again only when the conversation changed (the verdict is stored with
+//     a hash of what was read);
+//   - the machine checks the model: a verdict closes an item only when it says not waiting, with confidence >= MIN_CONFIDENCE,
+//     and quotes words that are in the conversation. Anything less and the item stays, or opens if it was unsure.
+// Prompt: playbook/answered.md. Config: `answered: { enabled, model, everyMin, max }`.
+import { createHash } from 'node:crypto';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { ROOT } from './config.mjs';
+import { all, get, upsert, kv } from './store.mjs';
+import { stopped } from './workspace.mjs';
+import { promote, setStatus } from './inbox.mjs';
+
+export const ANSWERED_DEFAULTS = { enabled: true, model: 'haiku', everyMin: 5, max: 12 };
+export const MIN_CONFIDENCE = 0.8;
+export const AFTER_DAYS = 3;
+export const AFTER_MAX = 15;
+
+const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const bare = (t) => norm(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); // words only: the model may drop markup
+const hm = (iso) => String(iso ?? '').slice(5, 16).replace('T', ' ');
+
+/** Pure: what the model reads. thread / after = [{ id, author, author_name?, text, at, edited? }]; askId marks the flagged message. */
+export function context({ thread = [], after = [], askId = null, owner, name = (m) => m.author_name ?? m.author, why = null }) {
+  const line = (m) => `${m.id === askId ? '>>> ASK ' : ''}[${hm(m.at)}${m.edited ? `, edited ${hm(m.edited)}` : ''}] ${m.author === owner ? 'OWNER' : name(m)}: ${norm(m.text).slice(0, 1200)}`;
+  const parts = ['## The thread, oldest first (UTC)', ...thread.map(line)];
+  if (after.length) parts.push('', '## Later messages in the same channel, outside the thread (may or may not be about it)', ...after.map(line));
+  if (why) parts.push('', '## Why a script could not decide', why);
+  return { text: parts.join('\n'), ownerWrote: [...thread, ...after].some((m) => m.author === owner) };
+}
+
+/** Pure: the model's raw answer + the text it read -> { ok, verdict?: { waiting, why, quote, confidence, close }, error? }. */
+export function parseVerdict(raw = '', text = '') {
+  const s = String(raw); const a = s.indexOf('{'); const b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) return { ok: false, error: 'no JSON object in the answer' };
+  let v; try { v = JSON.parse(s.slice(a, b + 1)); } catch (err) { return { ok: false, error: `bad JSON: ${err.message}` }; }
+  if (typeof v.waiting !== 'boolean') return { ok: false, error: 'waiting is not true|false' };
+  const quote = norm(v.quote); const confidence = Math.max(0, Math.min(1, Number(v.confidence) || 0));
+  const grounded = bare(quote).length >= 2 && bare(text).includes(bare(quote));
+  return { ok: true, verdict: { waiting: v.waiting, why: norm(v.why).slice(0, 240), quote: quote.slice(0, 240), confidence, close: !v.waiting && grounded && confidence >= MIN_CONFIDENCE } };
+}
+
+/** Open and unsure chat asks, unsure first. */
+export const pending = () => all("SELECT * FROM items WHERE status IN ('open', 'drafted', 'unsure') AND kind = 'ask' AND thread IS NOT NULL ORDER BY status = 'unsure' DESC, at");
+
+/** The conversation of one item, from the store. */
+export function read(cfg, it) {
+  const owner = cfg.owner.ids?.[it.source] ?? '-';
+  const askId = it.ref.split(':').slice(2).join(':');
+  const thread = all('SELECT * FROM messages WHERE source = ? AND thread = ? ORDER BY at', it.source, it.thread);
+  const ask = thread.find((m) => m.id === askId);
+  const until = new Date(Date.parse(ask?.at ?? it.at) + AFTER_DAYS * 864e5).toISOString();
+  const after = ask ? all(`SELECT * FROM messages WHERE source = ? AND channel = ? AND thread != ? AND at > ? AND at < ? AND author IN (?, ?) ORDER BY at LIMIT ?`,
+    it.source, it.channel, it.thread, ask.at, until, owner, ask.author ?? '-', AFTER_MAX) : [];
+  const c = context({ thread, after, askId, owner });
+  // The hash covers the conversation only: an item that was opened after its reading is not read again.
+  return { ...c, input: it.status === 'unsure' ? context({ thread, after, askId, owner, why: it.reason }).text : c.text, empty: !thread.length, hash: createHash('sha1').update(c.text).digest('hex') };
+}
+
+export const answeredPrompt = () => { const p = join(ROOT, 'playbook', 'answered.md'); return existsSync(p) ? readFileSync(p, 'utf8') : ''; };
+
+/**
+ * One pass. Never while STOP or a usage limit holds. -> { read: [{ ref, action: 'closed' | 'waits' | 'opened' | 'skip' | 'error', why }], skipped }
+ * A direct tag with no word from the owner plainly waits: no model call. Anything a rule guessed is always read.
+ */
+export async function judgeAnswered(cfg, runner, { dry = false, log = () => {} } = {}) {
+  const opts = { ...ANSWERED_DEFAULTS, ...(cfg.answered ?? {}) };
+  if (!opts.enabled) return { read: [], skipped: 'answered.enabled is false' };
+  if (!runner?.ask) return { read: [], skipped: `runner "${cfg.runner.type}" has no ask` };
+  if (!dry && stopped()) return { read: [], skipped: 'STOP' };
+  const limit = kv('limit:until');
+  if (!dry && limit && Date.parse(limit) > Date.now()) return { read: [], skipped: 'usage limit' };
+  const system = answeredPrompt();
+  if (!system) return { read: [], skipped: 'playbook/answered.md is missing' };
+  const out = []; let calls = 0;
+  for (const it of pending()) {
+    const c = read(cfg, it); const unsure = it.status === 'unsure';
+    if (c.empty) { out.push({ ref: it.ref, action: 'skip', why: 'the thread is not in the store' }); continue; }
+    if (get('SELECT 1 FROM answered WHERE ref = ? AND hash = ?', it.ref, c.hash)) { out.push({ ref: it.ref, action: 'skip', why: 'unchanged since its verdict' }); continue; }
+    if (!c.ownerWrote && !unsure && /^tagged you, no reply/.test(it.reason ?? '')) { out.push({ ref: it.ref, action: 'waits', why: 'no message from the owner in the conversation (no model call)' }); continue; }
+    if (dry) { out.push({ ref: it.ref, action: 'skip', why: `would read ${c.text.length} chars with ${opts.model}`, text: c.text }); continue; }
+    if (calls >= opts.max) break;
+    calls++;
+    const a = await runner.ask({ system, input: c.input, model: opts.model });
+    if (a.error) { out.push({ ref: it.ref, action: 'error', why: a.error }); if (/limit|overloaded|timed? ?out|ETIMEDOUT|ENOENT|Not logged in|API key/i.test(a.error)) break; continue; }
+    const r = parseVerdict(a.text, c.text);
+    if (!r.ok) { out.push({ ref: it.ref, action: 'error', why: r.error }); continue; }
+    const v = r.verdict;
+    if (v.close) setStatus(it.ref, 'done', { note: `${v.why} ("${v.quote.slice(0, 120)}"; read by ${opts.model})`.slice(0, 500) });
+    else if (unsure) promote(it.ref, v.waiting ? `${opts.model} read it: ${v.why}` : `${opts.model} could not prove it is settled`);
+    upsert('answered', { ref: it.ref, hash: c.hash, waiting: v.waiting ? 1 : 0, closed: v.close ? 1 : 0, why: v.why, quote: v.quote, confidence: v.confidence, model: opts.model, at: new Date().toISOString() }, 'ref');
+    const action = v.close ? 'closed' : unsure ? 'opened' : 'waits';
+    out.push({ ref: it.ref, action, why: v.why });
+    log(`answered: ${it.ref} ${action} · ${v.why}`);
+  }
+  return { read: out, skipped: null };
+}
+
+/** The dispatcher's question: is a pass due? (enabled, a runner that can ask, every `everyMin`, something to read) */
+export function answeredDue(cfg, runner, now = Date.now()) {
+  const opts = { ...ANSWERED_DEFAULTS, ...(cfg.answered ?? {}) };
+  if (!opts.enabled || !runner?.ask) return false;
+  const last = kv('answered:last');
+  if (last && now - Date.parse(last) < opts.everyMin * 60e3) return false;
+  return pending().length > 0;
+}

@@ -11,11 +11,12 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ROOT, HOME } from './config.mjs';
 import { all, get, run, kv } from './store.mjs';
-import { derive } from './inbox.mjs';
+import { derive, waitingThreads } from './inbox.mjs';
 import { sourceOk, sourceFailed } from './board.mjs';
 import { brief } from './brief.mjs';
 import { stopped, redoItems, logRun } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
+import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
 import * as sess from './sessions.mjs';
 // A write to the sessions table never stops an agent.
@@ -95,13 +96,14 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
   const killedBy = new Set(); // session ids stopped by the time limit
   let syncing = null;
   let judging = null;
+  let answering = null;
 
   async function sync(force = false) {
     const every = (cfg.dispatcher.syncEveryMin ?? 5) * 60e3;
     const due = adapters.filter((a) => force || Date.now() - Date.parse(kv(`sync:${a.id}`) ?? 0) >= every);
     // Each source on its own: one failing service never blocks the others.
     await Promise.all(due.map(async (a) => {
-      try { sourceOk(a.id, await a.sync()); } catch (e) { sourceFailed(a.id, e.message); log(`sync ${a.id} failed: ${e.message}`); }
+      try { sourceOk(a.id, await a.sync({ waiting: waitingThreads(a.id) })); } catch (e) { sourceFailed(a.id, e.message); log(`sync ${a.id} failed: ${e.message}`); }
       kv(`sync:${a.id}`, nowIso());
     }));
     return due.length;
@@ -207,6 +209,11 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     const inbox = derive(cfg);
     const planned = plan();
     const started = start();
+    // The answered judge: a small model reads the conversations behind open and unsure asks, beside the agents, one pass at a time.
+    if (!answering && answeredDue(cfg, runner)) {
+      kv('answered:last', nowIso());
+      answering = judgeAnswered(cfg, runner, { log }).catch((e) => log(`answered judge failed: ${e.message}`)).finally(() => { answering = null; });
+    }
     // The outcome judge runs beside the agents, never blocking a tick, one pass at a time.
     if (!judging && judgeDue(cfg, runner)) {
       kv('judge:last', nowIso());
@@ -217,5 +224,5 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     return { synced, inbox, planned, started };
   }
 
-  return { tick, sync, plan, start, recover, sessions, judging: () => judging };
+  return { tick, sync, plan, start, recover, sessions, judging: () => judging, answering: () => answering };
 }

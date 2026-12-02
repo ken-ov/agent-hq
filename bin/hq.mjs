@@ -46,6 +46,7 @@ Act (every write goes through a gate)
 
 Effectiveness (a separate model judges each finished session on its outcome)
   hq judge [--max 8] [--dry]      judge finished sessions now (--dry prints the first dossier, calls nothing)
+  hq answered [--dry]             a small model reads the conversations behind open and unsure asks; closes what no longer waits on you
   hq effect [--days 7] [--json]   moved share, tokens per moved session, by agent, where the waste goes, what to fix
   hq evolve [--check] [--tried "<fix>"] [--json]   the self-improvement queue: reverts due, open fixes, measured changes
                                   (--check exits 0 only when there is work: the evolve agent's gate)
@@ -283,6 +284,13 @@ const commands = {
     const r = await judgePending(cfg, loadRunner(cfg, env), { max: f.max ? Number(f.max) : undefined, dry: Boolean(f.dry), log: print });
     if (f.dry) print(r.judged[0]?.dossier ?? r.skipped ?? 'nothing to judge');
     else print(r.skipped ? `judge skipped: ${r.skipped}` : r.judged.length ? `${r.judged.length} session(s) judged` : 'nothing to judge');
+  },
+  async answered() {
+    const { cfg, env } = await context();
+    const { loadRunner } = await import('../src/runners/index.mjs');
+    const { judgeAnswered } = await import('../src/core/answered.mjs');
+    const r = await judgeAnswered(cfg, loadRunner(cfg, env), { dry: Boolean(f.dry) });
+    print(r.skipped ? `answered judge skipped: ${r.skipped}` : r.read.map((o) => `${o.action.padEnd(6)} ${o.ref}  ${o.why}${f.dry && o.text ? `\n${o.text}\n` : ''}`).join('\n') || 'no open conversation to read');
   },
   async effect() {
     const { effect, effectText } = await import('../src/core/effect.mjs');

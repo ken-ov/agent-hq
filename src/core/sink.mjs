@@ -10,7 +10,7 @@ export function sinkFor(source) {
       const row = {
         source, id: String(m.id), kind: m.kind ?? 'chat', channel: m.channel ?? null, thread: m.thread ?? m.id, author: m.author ?? null,
         author_name: m.authorName ?? null, text: (m.text ?? '').slice(0, 8000), mentions: (m.mentions ?? []).join(','), at: m.at, url: m.url ?? null,
-        unread: m.unread ? 1 : 0,
+        unread: m.unread ? 1 : 0, edited: m.edited ?? null,
       };
       upsert('messages', row, 'source,id');
       index(`${source}:${row.id}`, source, row.text);
