@@ -30,7 +30,7 @@ export function sinkFor(source) {
     alert(a) {
       upsert('alerts', {
         source, id: String(a.id), title: a.title, level: a.level ?? null, project: a.project ?? null, url: a.url ?? null,
-        first_seen: a.firstSeen ?? null, last_seen: a.lastSeen ?? null, count: a.count ?? 1, status: a.status ?? 'open',
+        first_seen: a.firstSeen ?? null, last_seen: a.lastSeen ?? null, count: a.count ?? 1, users: Number.isFinite(a.users) ? a.users : null, status: a.status ?? 'open',
       }, 'source,id');
       index(`${source}:alert:${a.id}`, source, a.title);
     },

@@ -62,7 +62,7 @@ export function open(file = dbFile()) {
 }
 
 // Columns added after a table first shipped: an older store gets them on open. Append only.
-const COLUMNS = [['jobs', 'tokens', 'INTEGER'], ['jobs', 'trace', 'TEXT'], ['messages', 'edited', 'TEXT']];
+const COLUMNS = [['jobs', 'tokens', 'INTEGER'], ['jobs', 'trace', 'TEXT'], ['messages', 'edited', 'TEXT'], ['alerts', 'users', 'INTEGER']];
 function migrate(d) {
   for (const [table, col, type] of COLUMNS) {
     const have = d.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);

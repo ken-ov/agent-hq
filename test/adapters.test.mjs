@@ -61,3 +61,16 @@ test('slack: messages, threads and mentions are normalized (mocked API)', async 
   ]);
   assert.ok(calls.includes('/api/conversations.replies'));
 });
+
+test('sentry: an issue keeps its userCount as users (an older store gains the column on open)', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify([
+    { shortId: 'WEB-1', title: 'TypeError', level: 'error', permalink: 'https://sentry.example/1', firstSeen: 'a', lastSeen: 'b', count: '12', userCount: 7 },
+  ]), { status: 200 });
+  try {
+    const { ready } = loadAdapters({ ...DEFAULTS, adapters: { sentry: { enabled: true, org: 'acme', projects: ['web'] } } }, { SENTRY_TOKEN: 'test' });
+    await ready[0].sync();
+  } finally { globalThis.fetch = realFetch; }
+  const [row] = all("SELECT id, count, users FROM alerts WHERE source = 'sentry'");
+  assert.deepEqual([row.id, row.count, row.users], ['WEB-1', 12, 7]);
+});

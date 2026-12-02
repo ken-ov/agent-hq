@@ -20,7 +20,7 @@ export default defineAdapter({
           }).then((issues) => issues.map((i) => ({ ...i, project: p })))));
         for (const i of lists.flat()) {
           seen.add(i.shortId);
-          sink.alert({ id: i.shortId, title: i.title, level: i.level, project: i.project, url: i.permalink, firstSeen: i.firstSeen, lastSeen: i.lastSeen, count: Number(i.count), status: 'open' });
+          sink.alert({ id: i.shortId, title: i.title, level: i.level, project: i.project, url: i.permalink, firstSeen: i.firstSeen, lastSeen: i.lastSeen, count: Number(i.count), users: Number(i.userCount), status: 'open' });
         }
         for (const a of all("SELECT id FROM alerts WHERE source = 'sentry' AND status = 'open'")) {
           if (!seen.has(a.id)) run("UPDATE alerts SET status = 'resolved' WHERE source = 'sentry' AND id = ?", a.id);
