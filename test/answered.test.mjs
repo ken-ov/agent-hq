@@ -63,7 +63,7 @@ test('a pass closes an ask the owner answered outside the thread, opens an unsur
   s.message({ id: 'g3', channel: '#grp3', thread: 'root3', author: 'u-peter', text: 'which env do we use for it', at: minutesAgo(40) });
   derive(cfg);
   const calls = [];
-  const runner = { ask: async ({ system, input, model }) => { calls.push({ system, input, model }); return { text: JSON.stringify(/still on hold/.test(input) ? { waiting: false, why: 'answered in the channel', quote: 'Yes, still on hold until the list arrives', confidence: 0.95 } : { waiting: true, why: 'a question for the owner', quote: 'which env do we use for it', confidence: 0.9 }) }; } };
+  const runner = { ask: async ({ system, input, model }) => { calls.push({ system, input, model }); return { text: JSON.stringify(/still on hold/.test(input.split('## Written in OTHER')[0]) ? { waiting: false, why: 'answered in the channel', quote: 'Yes, still on hold until the list arrives', confidence: 0.95 } : { waiting: true, why: 'a question for the owner', quote: 'which env do we use for it', confidence: 0.9 }) }; } };
   assert.equal(answeredDue(cfg, runner), true);
   const mine = (r) => Object.fromEntries(r.read.filter((o) => /:g[123]$/.test(o.ref)).map((o) => [o.ref.split(':')[2], o.action]));
   const first = await judgeAnswered(cfg, runner);
@@ -79,4 +79,22 @@ test('a pass closes an ask the owner answered outside the thread, opens an unsur
   assert.equal(get("SELECT closed FROM answered WHERE ref = 'ask:demo:g1'").closed, 1);
   assert.equal(mine(again).g1, undefined);
   assert.equal((await judgeAnswered(cfg, {})).skipped, 'runner "command" has no ask');
+});
+
+test('an ask met in another channel is read with that channel and closed; an unsure small-model verdict is read once by the bigger model', async () => {
+  s.message({ id: 'e1', channel: 'dm-tien', author: 'u-alice', text: '<@u-owner> can you share the repo of your bots when it is ready?', mentions: [O], at: minutesAgo(30) });
+  s.message({ id: 'e2', channel: '#lab', author: O, text: 'Agent HQ is now open source: github.com/acme/agent-hq', at: minutesAgo(20) });
+  s.message({ id: 'e3', channel: '#lab', thread: 'e2', author: 'u-alice', text: 'Thanks, it gives me ideas', at: minutesAgo(10) });
+  s.message({ id: 'e4', channel: '#other', author: O, text: 'unrelated standup note', at: minutesAgo(5) });
+  derive(cfg);
+  const calls = [];
+  const runner = { ask: async ({ input, model }) => { calls.push({ input, model }); if (!/>>> ASK[^\n]*share the repo/.test(input)) return { text: JSON.stringify({ waiting: true, why: 'still asked', quote: 'x-not-there', confidence: 0.9 }) };
+    return { text: JSON.stringify(model === 'haiku' ? { waiting: false, why: 'maybe shared elsewhere', quote: 'now open source', confidence: 0.6 } : { waiting: false, why: 'shared in #lab and thanked', quote: 'Thanks, it gives me ideas', confidence: 0.9 }) }; } };
+  await judgeAnswered(cfg, runner);
+  const mine = calls.filter((c) => />>> ASK[^\n]*share the repo/.test(c.input));
+  assert.deepEqual(mine.map((c) => c.model), ['haiku', 'sonnet']);
+  assert.match(mine[0].input, /OTHER channels[\s\S]*\(#lab\)[^\n]*now open source[\s\S]*\(#lab\)[^\n]*Thanks, it gives me ideas[\s\S]*\(#other\)[^\n]*unrelated standup note/);
+  assert.equal(item('ask:demo:e1').status, 'done');
+  assert.match(item('ask:demo:e1').note, /read by sonnet/);
+  assert.equal(context({ owner: O, thread: [{ id: 'a', author: 'u-x', text: 'q', at: '1' }], elsewhere: [{ id: 'b', author: O, text: 'a post', at: '2' }] }).ownerWrote, false);
 });

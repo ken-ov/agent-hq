@@ -15,22 +15,27 @@ import { all, get, upsert, kv } from './store.mjs';
 import { stopped } from './workspace.mjs';
 import { promote, setStatus } from './inbox.mjs';
 
-export const ANSWERED_DEFAULTS = { enabled: true, model: 'haiku', everyMin: 5, max: 12 };
+// `escalate`: a verdict the small model is not sure of (under MIN_CONFIDENCE, either way) is read once more by this model.
+export const ANSWERED_DEFAULTS = { enabled: true, model: 'haiku', escalate: 'sonnet', everyMin: 5, max: 12 };
 export const MIN_CONFIDENCE = 0.8;
 export const AFTER_DAYS = 3;
 export const AFTER_MAX = 15;
+export const ELSEWHERE_MAX = 20;
 
 const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const bare = (t) => norm(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); // words only: the model may drop markup
 const hm = (iso) => String(iso ?? '').slice(5, 16).replace('T', ' ');
 
 /** Pure: what the model reads. thread / after = [{ id, author, author_name?, text, at, edited? }]; askId marks the flagged message. */
-export function context({ thread = [], after = [], askId = null, owner, name = (m) => m.author_name ?? m.author, why = null }) {
+export function context({ thread = [], after = [], elsewhere = [], askId = null, owner, name = (m) => m.author_name ?? m.author, why = null }) {
   const line = (m) => `${m.id === askId ? '>>> ASK ' : ''}[${hm(m.at)}${m.edited ? `, edited ${hm(m.edited)}` : ''}] ${m.author === owner ? 'OWNER' : name(m)}: ${norm(m.text).slice(0, 1200)}`;
   const parts = ['## The thread, oldest first (UTC)', ...thread.map(line)];
   if (after.length) parts.push('', '## Later messages in the same channel, outside the thread (may or may not be about it)', ...after.map(line));
+  // The owner often answers somewhere else: a private ask met by a post to everyone in another channel.
+  if (elsewhere.length) parts.push('', '## Written in OTHER channels after the ask, by the owner or by the person who asked (the owner may have answered there)', ...elsewhere.map((m) => `(${m.channel ?? 'another channel'}) ${line({ ...m, text: String(m.text ?? '').slice(0, m.shared ? 1200 : 300) })}`));
   if (why) parts.push('', '## Why a script could not decide', why);
-  return { text: parts.join('\n'), ownerWrote: [...thread, ...after].some((m) => m.author === owner) };
+  // The owner's unrelated posts elsewhere do not make a conversation one the owner wrote in: only a thread there the asker is in too.
+  return { text: parts.join('\n'), ownerWrote: [...thread, ...after, ...elsewhere.filter((m) => m.shared)].some((m) => m.author === owner) };
 }
 
 /** Pure: the model's raw answer + the text it read -> { ok, verdict?: { waiting, why, quote, confidence, close }, error? }. */
@@ -56,9 +61,18 @@ export function read(cfg, it) {
   const until = new Date(Date.parse(ask?.at ?? it.at) + AFTER_DAYS * 864e5).toISOString();
   const after = ask ? all(`SELECT * FROM messages WHERE source = ? AND channel = ? AND thread != ? AND at > ? AND at < ? AND author IN (?, ?) ORDER BY at LIMIT ?`,
     it.source, it.channel, it.thread, ask.at, until, owner, ask.author ?? '-', AFTER_MAX) : [];
-  const c = context({ thread, after, askId, owner });
+  // Other channels after the ask: every thread there both the owner and the asker wrote in (read at length), and the owner's own top-level posts.
+  let elsewhere = [];
+  if (ask) {
+    const mine = all(`SELECT * FROM messages WHERE source = ? AND kind = 'chat' AND channel != ? AND at > ? AND at < ? AND author IN (?, ?) ORDER BY at`, it.source, it.channel ?? '', ask.at, until, owner, ask.author ?? '-');
+    const byThread = new Map(); for (const m of mine) byThread.set(m.thread, [...(byThread.get(m.thread) ?? []), m]);
+    const shared = [...byThread.values()].filter((ms) => ms.some((m) => m.author === owner) && ms.some((m) => m.author === ask.author)).flat().map((m) => ({ ...m, shared: true }));
+    const own = mine.filter((m) => m.author === owner && m.thread === m.id && !shared.some((x) => x.id === m.id)).slice(-ELSEWHERE_MAX);
+    elsewhere = [...shared, ...own].sort((a, b) => a.at.localeCompare(b.at)).slice(0, ELSEWHERE_MAX);
+  }
+  const c = context({ thread, after, elsewhere, askId, owner });
   // The hash covers the conversation only: an item that was opened after its reading is not read again.
-  return { ...c, input: it.status === 'unsure' ? context({ thread, after, askId, owner, why: it.reason }).text : c.text, empty: !thread.length, hash: createHash('sha1').update(c.text).digest('hex') };
+  return { ...c, input: it.status === 'unsure' ? context({ thread, after, elsewhere, askId, owner, why: it.reason }).text : c.text, empty: !thread.length, hash: createHash('sha1').update(c.text).digest('hex') };
 }
 
 export const answeredPrompt = () => { const p = join(ROOT, 'playbook', 'answered.md'); return existsSync(p) ? readFileSync(p, 'utf8') : ''; };
@@ -89,10 +103,15 @@ export async function judgeAnswered(cfg, runner, { dry = false, log = () => {} }
     if (a.error) { out.push({ ref: it.ref, action: 'error', why: a.error }); if (/limit|overloaded|timed? ?out|ETIMEDOUT|ENOENT|Not logged in|API key/i.test(a.error)) break; continue; }
     const r = parseVerdict(a.text, c.text);
     if (!r.ok) { out.push({ ref: it.ref, action: 'error', why: r.error }); continue; }
-    const v = r.verdict;
-    if (v.close) setStatus(it.ref, 'done', { note: `${v.why} ("${v.quote.slice(0, 120)}"; read by ${opts.model})`.slice(0, 500) });
-    else if (unsure) promote(it.ref, v.waiting ? `${opts.model} read it: ${v.why}` : `${opts.model} could not prove it is settled`);
-    upsert('answered', { ref: it.ref, hash: c.hash, waiting: v.waiting ? 1 : 0, closed: v.close ? 1 : 0, why: v.why, quote: v.quote, confidence: v.confidence, model: opts.model, at: new Date().toISOString() }, 'ref');
+    let v = r.verdict; let model = opts.model;
+    if (!v.close && v.confidence < MIN_CONFIDENCE && opts.escalate && opts.escalate !== opts.model) { // the small model is not sure: the bigger one reads it once
+      const b = await runner.ask({ system, input: c.input, model: opts.escalate });
+      const r2 = b.error ? null : parseVerdict(b.text, c.text);
+      if (r2?.ok) { v = r2.verdict; model = opts.escalate; }
+    }
+    if (v.close) setStatus(it.ref, 'done', { note: `${v.why} ("${v.quote.slice(0, 120)}"; read by ${model})`.slice(0, 500) });
+    else if (unsure) promote(it.ref, v.waiting ? `${model} read it: ${v.why}` : `${model} could not prove it is settled`);
+    upsert('answered', { ref: it.ref, hash: c.hash, waiting: v.waiting ? 1 : 0, closed: v.close ? 1 : 0, why: v.why, quote: v.quote, confidence: v.confidence, model, at: new Date().toISOString() }, 'ref');
     const action = v.close ? 'closed' : unsure ? 'opened' : 'waits';
     out.push({ ref: it.ref, action, why: v.why });
     log(`answered: ${it.ref} ${action} · ${v.why}`);
