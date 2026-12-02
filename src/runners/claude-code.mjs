@@ -18,11 +18,11 @@ export default defineRunner({
   create(options) {
     return {
       // stream-json: every tool call and the token use arrive as lines, so the trace sees the whole session, not a 64 KB tail.
-      start({ agent, prompt, env, cwd }) {
+      start({ agent, prompt, env, cwd, onLine }) {
         const args = ['-p', '--model', agent.model ?? options.model ?? 'sonnet', '--settings', GUARD_SETTINGS,
           '--output-format', 'stream-json', '--verbose', ...(options.args ?? ['--permission-mode', 'acceptEdits'])];
         const trace = claudeStreamTrace();
-        const s = spawnWithPrompt(options.bin ?? 'claude', args, { prompt, env, cwd, onLine: trace.line });
+        const s = spawnWithPrompt(options.bin ?? 'claude', args, { prompt, env, cwd, onLine: (l) => { trace.line(l); onLine?.(l); } });
         return { ...s, done: s.done.then((r) => ({ ...r, trace: trace.done() })) };
       },
       /** One model call with no tools, no MCP servers, no saved session, in an empty folder: the outcome judge. */

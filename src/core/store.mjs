@@ -32,6 +32,14 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS outcomes (
   job INTEGER PRIMARY KEY, agent TEXT, started TEXT, ended TEXT, minutes INTEGER, tokens INTEGER, reason TEXT, outcome TEXT, worth INTEGER,
   what TEXT, cause TEXT, why TEXT, fix TEXT, evidence TEXT, confidence REAL, grounded INTEGER DEFAULT 0, error TEXT, judge TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY, routine TEXT NOT NULL, status TEXT NOT NULL, reason TEXT, prompt TEXT, job_id INTEGER, pid INTEGER, model TEXT, summary TEXT, result TEXT,
+  created_at TEXT NOT NULL, started_at TEXT, ended_at TEXT, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_job ON sessions (job_id);
+CREATE TABLE IF NOT EXISTS session_tasks (session_id TEXT NOT NULL, task_key TEXT NOT NULL, PRIMARY KEY (session_id, task_key));
+CREATE INDEX IF NOT EXISTS session_tasks_key ON session_tasks (task_key);
+CREATE TABLE IF NOT EXISTS session_messages (
+  session_id TEXT NOT NULL, idx INTEGER NOT NULL, role TEXT NOT NULL, kind TEXT NOT NULL, text TEXT, at TEXT, PRIMARY KEY (session_id, idx));
 CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, channel TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT, at TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (ref UNINDEXED, source UNINDEXED, body);

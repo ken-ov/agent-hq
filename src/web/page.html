@@ -225,6 +225,44 @@ main{padding-top:20px;gap:18px}.ph{padding:14px 16px 10px}.pb{padding:2px 16px 8
 .af-pipe{grid-template-columns:minmax(0,1fr)}.af-stage.af-next::after{content:"↓";right:calc(50% - 9px);top:auto;bottom:-21px}
 .ef-t td.bar,.ef-t th.bar{display:none}.ef-cause{grid-template-columns:100px minmax(0,1fr) auto}.ef-kpi{padding:12px 14px}.ef-kpi b{font-size:22px}.bars{display:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* sessions: list view + drawer */
+/* sessions: list view + drawer (Ken 2026-12-02). Status colours: in-process blue, done green, stuck gold, failed/killed red, in-queue/pending neutral. */
+.st{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:550;padding:2px 9px 2px 8px;border-radius:999px;background:var(--line-2);color:var(--ink-2);white-space:nowrap;--c:var(--faint)}
+.st::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c)}
+.st-in-process{background:var(--blue-bg);color:var(--blue);--c:var(--blue)}.st-in-process::before{animation:pulse 1.6s infinite}
+.st-done{background:var(--green-bg);color:var(--green);--c:var(--green)}.st-stuck{background:var(--gold-bg);color:var(--gold);--c:var(--gold)}
+.st-failed,.st-killed{background:var(--red-bg);color:var(--red);--c:var(--red)}.st-in-queue,.st-pending{--c:var(--faint)}
+.stbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:14px 20px 4px}
+.stbar select{font:inherit;font-size:12.5px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:6px 10px}
+.stbar input{font:inherit;font-size:13px;flex:1 1 240px;min-width:0;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:7px 12px;outline:none}
+.stbar input:focus{border-color:var(--faint);box-shadow:0 0 0 4px var(--line-2)}
+.sl{display:grid;grid-template-columns:96px minmax(0,1fr) 130px 120px 74px;gap:4px 16px;align-items:center;padding:12px 20px;border-top:1px solid var(--line-2);cursor:pointer;transition:background .12s}
+.sl:hover{background:var(--raise)}.sl.cur{background:var(--blue-bg)}
+.sl.hd{cursor:default;border-top:0;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);padding-top:10px;padding-bottom:6px;user-select:none}.sl.hd:hover{background:none}
+.sl.hd button{all:unset;cursor:pointer}.sl.hd button:hover{color:var(--ink)}
+.sl .p{min-width:0}.sl .p b{display:block;font-weight:550;font-size:13.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl .p span{display:block;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sl .n{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.sl .ks{display:flex;gap:4px;flex-wrap:wrap}
+.chipk{font:500 11px var(--mono);color:var(--ink-2);background:var(--line-2);border-radius:6px;padding:1px 6px}
+.sess-chips{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.sess-chip{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;font-size:12.5px;cursor:pointer;background:var(--panel);transition:border-color .12s}
+.sess-chip:hover{border-color:var(--faint)}.sess-chip span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}.sess-chip em{font-style:normal;font-variant-numeric:tabular-nums;color:var(--faint);font-size:11.5px}
+.scrim{position:fixed;inset:0;z-index:40;background:rgba(10,10,12,.28);opacity:0;pointer-events:none;transition:opacity .2s}.scrim.on{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;right:0;bottom:0;z-index:41;width:min(640px,100vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:-24px 0 60px -30px rgba(0,0,0,.35);transform:translateX(102%);transition:transform .26s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
+.drawer.on{transform:none}
+.dh{padding:18px 22px 14px;border-bottom:1px solid var(--line-2);display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.dh h3{margin:0;font-size:15px;font-weight:620;letter-spacing:-.01em}.dh .sub{font-size:12px;color:var(--muted);margin-top:3px;display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center}
+.dbody{flex:1;overflow:auto;padding:6px 22px 28px;overscroll-behavior:contain}
+.dsec{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:20px 0 8px}
+.dprompt{white-space:pre-wrap;font:12.5px/1.6 var(--mono);color:var(--ink-2);background:var(--raise);border:1px solid var(--line-2);border-radius:12px;padding:14px 16px;max-height:340px;overflow:auto;overflow-wrap:anywhere}
+.dprompt.full{max-height:none}
+.msgs{display:flex;flex-direction:column;gap:10px}
+.mg{border-radius:12px;padding:10px 14px;font-size:13px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}
+.mg.user{background:var(--blue-bg);color:var(--ink);margin-left:36px}.mg.assistant{background:var(--raise);border:1px solid var(--line-2);color:var(--ink)}
+.mg.tool{font:11.5px var(--mono);color:var(--muted);background:none;padding:2px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mg.error{font:11.5px var(--mono);color:var(--red);background:var(--red-bg)}
+.mg time{display:block;font:11px var(--sans);color:var(--faint);margin-bottom:3px}
+.dfoot{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)}
+@media (max-width:760px){.sl{grid-template-columns:90px minmax(0,1fr);padding:12px 16px}.sl .hide-m{display:none}.sl.hd .hide-m{display:none}}
 </style>
 </head>
 <body>
@@ -247,10 +285,12 @@ main{padding-top:20px;gap:18px}.ph{padding:14px 16px 10px}.pb{padding:2px 16px 8
     <button data-view="tasks">Open tasks <b id="n-tasks">–</b></button>
     <button data-view="shipped">Shipped <b id="n-shipped">–</b></button>
     <button data-view="health">Agent health <b id="n-health">–</b></button>
+    <button data-view="sessions">Sessions <b id="n-sessions">–</b></button>
     <button data-view="flow">Agents flow</button>
     <button data-view="effect">Effectiveness <b id="n-effect">–</b></button>
   </nav>
 </div></header>
+<div class="scrim" id="scrim"></div><aside class="drawer" id="drawer" aria-hidden="true" role="dialog" aria-label="Session"></aside>
 <main id="app"><div class="skeleton"></div><div class="skeleton"></div></main>
 <script>
 // Every value from the snapshot is escaped (esc) before it reaches innerHTML; rich() escapes first, then adds links and @names.
@@ -276,7 +316,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const kTok = (n) => n == null ? '–' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 const pct = (x) => x == null ? '–' : `${Math.round(x)}%`;
 
-const VIEWS = ['overview', 'needs', 'tasks', 'shipped', 'health', 'flow', 'effect'];
+const VIEWS = ['overview', 'needs', 'tasks', 'shipped', 'health', 'sessions', 'flow', 'effect'];
 const STORE = 'agent-hq-board';
 const ALIAS = { report: 'health', done: 'shipped', effectiveness: 'effect', all: 'overview' };
 const fromHash = () => { let h = location.hash.slice(1); try { h = decodeURIComponent(h); } catch { /* raw */ } h = h.toLowerCase(); return VIEWS.includes(h) ? h : ALIAS[h] ?? null; };
@@ -322,9 +362,9 @@ function taskRow(t) {
   const cell = (label, inner, cls = '') => `<div class="c ${cls}" data-l="${label}">${inner}</div>`;
   const a = ago(t.mtime);
   const k = safeUrl(t.link) ? `<a class="k" href="${esc(t.link)}" target="_blank" rel="noopener">${esc(t.key)}</a>` : `<span class="k">${esc(t.key)}</span>`;
-  const more = `${(t.done ?? []).slice(0, 4).map((l) => `<div class="line">${rich(l)}</div>`).join('')}<div class="links">${safeUrl(t.link) ? `<a href="${esc(t.link)}" target="_blank" rel="noopener">${esc(shortUrl(t.link))}</a>` : ''}<span>status: ${esc(t.status)}</span></div>`;
+  const more = `${(t.done ?? []).slice(0, 4).map((l) => `<div class="line">${rich(l)}</div>`).join('')}${sessChips(t.key)}<div class="links">${safeUrl(t.link) ? `<a href="${esc(t.link)}" target="_blank" rel="noopener">${esc(shortUrl(t.link))}</a>` : ''}<span>status: ${esc(t.status)}</span></div>`;
   return `<div class="row trow r-${STAGE[t.stage]?.[1] ?? 'line'}${expanded.has(id) ? ' open' : ''}" data-row="${esc(id)}">${k}<div class="tt">${txt(t.title)}</div>`
-    + cell('Stage', stageTag(t.stage), 'c-stage') + cell('Owner', esc(t.owner || '—'))
+    + cell('Stage', stageTag(t.stage) + sessTag(t.key), 'c-stage') + cell('Owner', esc(t.owner || '—'))
     + cell('Stuck', t.stuck ? rich(t.stuck) : '', 'c-why') + cell('Next', t.next ? rich(t.next) : '')
     + cell('Age', a === 'now' ? 'today' : esc(a), 'c-age') + `<div class="more">${more}</div></div>`;
 }
@@ -527,7 +567,7 @@ function vEffect(s) {
 }
 
 // ---------- render ----------
-const VIEW_FN = { overview: vOverview, needs: vNeeds, tasks: vTasks, shipped: vShipped, health: vHealth, flow: vFlow, effect: vEffect };
+const VIEW_FN = { sessions: vSessions, overview: vOverview, needs: vNeeds, tasks: vTasks, shipped: vShipped, health: vHealth, flow: vFlow, effect: vEffect };
 let prevCounts = {};
 function countUp(el, to) {
   const from = prevCounts[el.dataset.count] ?? to; prevCounts[el.dataset.count] = to;
@@ -543,6 +583,72 @@ function applyFilter() {
   for (const d of document.querySelectorAll('#app .dayrow')) d.hidden = !d.querySelector('.row:not([hidden])');
 }
 function setCount(id, n, cls) { const el = $(id); el.textContent = n; el.parentElement.classList.remove('hot', 'bad'); if (cls && n) el.parentElement.classList.add(cls); }
+// ---------- sessions (hq.db): list page + drawer ----------
+const SF = (() => { try { return { sort: 'new', status: 'all', q: '', ...JSON.parse(localStorage.getItem('agent-hq-sessions') || '{}') }; } catch { return { sort: 'new', status: 'all', q: '' }; } })();
+const saveSF = () => { try { localStorage.setItem('agent-hq-sessions', JSON.stringify(SF)); } catch { /* private mode */ } };
+const ST_LABEL = { 'in-queue': 'In queue', pending: 'Pending', 'in-process': 'In process', done: 'Done', stuck: 'Stuck', failed: 'Failed', killed: 'Killed' };
+const ST_ORDER = ['in-process', 'stuck', 'failed', 'killed', 'pending', 'in-queue', 'done'];
+const stTag = (st) => `<span class="st st-${esc(st)}">${esc(ST_LABEL[st] || st)}</span>`;
+const sAt = (x) => Date.parse(x.started_at || x.created_at) || 0;
+const sDur = (x) => { if (!x.started_at) return ''; const m = Math.round(((x.ended_at ? Date.parse(x.ended_at) : Date.now()) - Date.parse(x.started_at)) / 6e4); return m < 1 ? '<1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const sWhen = (x) => new Date(sAt(x)).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+// First meaningful line of the prompt for the list: the wrapper boilerplate is skipped, the task body or the trigger shows.
+const sTitle = (x) => (x.reason || x.prompt || '').split('\n').find((l) => l.trim()) || x.routine;
+const sessionsOf = (key) => (S?.sessions || []).filter((x) => x.tasks.includes(key));
+const sessChips = (key) => { const l = sessionsOf(key); return l.length ? `<div class="dsec" style="margin:10px 0 4px">Sessions · ${l.length}</div><div class="sess-chips">${l.slice(0, 6).map((x) => `<button class="sess-chip" data-sess="${esc(x.id)}">${stTag(x.status)}<b style="font-weight:550">${esc(x.routine)}</b><span>${esc(sTitle(x))}</span><em>${esc(ago(sAt(x)))}</em></button>`).join('')}${l.length > 6 ? `<span class="muted" style="font-size:12px">+${l.length - 6} more in Sessions</span>` : ''}</div>` : ''; };
+const sessTag = (key) => { const l = sessionsOf(key); if (!l.length) return ''; const live = l.some((x) => x.status === 'in-process'); return ` <span class="tag ${live ? 't-blue' : ''}" title="${l.length} session${l.length === 1 ? '' : 's'}">${live ? '● ' : ''}${l.length} session${l.length === 1 ? '' : 's'}</span>`; };
+function sessRows() {
+  let l = (S?.sessions || []).slice();
+  if (SF.status !== 'all') l = l.filter((x) => x.status === SF.status);
+  const needle = SF.q.trim().toLowerCase();
+  if (needle) l = l.filter((x) => `${x.id} ${x.routine} ${x.status} ${x.reason || ''} ${x.prompt || ''} ${x.summary || ''} ${x.tasks.join(' ')}`.toLowerCase().includes(needle));
+  const by = { new: (a, b) => sAt(b) - sAt(a), old: (a, b) => sAt(a) - sAt(b), status: (a, b) => ST_ORDER.indexOf(a.status) - ST_ORDER.indexOf(b.status) || sAt(b) - sAt(a), routine: (a, b) => a.routine.localeCompare(b.routine) || sAt(b) - sAt(a), msgs: (a, b) => b.messages - a.messages };
+  return l.sort(by[SF.sort] || by.new);
+}
+function sessBody() {
+  const l = sessRows();
+  const rows = l.slice(0, 200).map((x) => `<div class="sl${DR === x.id ? ' cur' : ''}" data-sess="${esc(x.id)}" tabindex="0"><div>${stTag(x.status)}</div><div class="p"><b>${esc(sTitle(x))}</b><span>${esc(x.routine)}${x.summary ? ` · ${esc(x.summary)}` : ''}</span></div><div class="ks hide-m">${x.tasks.slice(0, 3).map((k) => `<span class="chipk">${esc(k)}</span>`).join('')}${x.tasks.length > 3 ? `<span class="chipk">+${x.tasks.length - 3}</span>` : ''}</div><div class="n hide-m">${esc(sWhen(x))}<br>${esc(sDur(x))}</div><div class="n hide-m" style="text-align:right">${x.messages ? `${x.messages} msg` : ''}</div></div>`).join('');
+  return `<div class="sl hd"><span>Status</span><span>Session</span><span class="hide-m">Tasks</span><span class="hide-m">Started</span><span class="hide-m" style="text-align:right">Log</span></div>${rows || '<div class="empty">No session matches.</div>'}${l.length > 200 ? `<div class="empty">Showing 200 of ${l.length}; narrow the search.</div>` : ''}`;
+}
+function vSessions(s) {
+  const all = s.sessions || [], count = (st) => all.filter((x) => x.status === st).length;
+  const opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${t}</option>`).join('');
+  return `<section class="stack"><div class="section-title"><h2>Sessions</h2><p>Every agent session, from the moment its job is queued. Stored in hq.db; tap one for its prompt, status and conversation.</p></div>
+  <section class="panel"><div class="ph"><h3>All sessions <span class="count" id="sess-count">${sessRows().length} of ${all.length}</span></h3><span class="legend"><span>${count('in-process')} in process</span><span>${count('in-queue') + count('pending')} waiting</span><span>${count('stuck')} stuck</span><span>${count('failed') + count('killed')} failed</span></span></div>
+  <div class="stbar"><input id="sess-q" type="search" placeholder="Search prompt, routine, task, status…" value="${esc(SF.q)}" autocomplete="off"><select id="sess-status" aria-label="Status"><option value="all">All statuses</option>${opts(ST_ORDER.map((x) => [x, `${ST_LABEL[x]} (${count(x)})`]), SF.status)}</select><select id="sess-sort" aria-label="Sort">${opts([['new', 'Newest first'], ['old', 'Oldest first'], ['status', 'Status'], ['routine', 'Routine'], ['msgs', 'Most messages']], SF.sort)}</select></div>
+  <div id="sess-body">${sessBody()}</div></section></section>`;
+}
+// Drawer: a right-hand panel, never a popup. The prompt first, then the conversation; a running session refreshes every 10 s.
+let DR = null, drTimer = null;
+const hhmm = (t) => (t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
+function drawerHtml(d) {
+  const msgs = (d.messages || []).filter((m, i) => !(i === 0 && m.role === 'user' && m.text === d.prompt));
+  return `<div class="dh"><div style="min-width:0"><h3>${esc(d.routine)} ${stTag(d.status)}</h3><div class="sub"><span>${esc(sWhen(d))} · ${esc(sDur(d) || 'not started')}</span>${d.job_id ? `<span>job #${d.job_id}</span>` : ''}${d.model ? `<span>${esc(d.model)}</span>` : ''}</div></div><button class="icon-btn" data-close aria-label="Close">✕</button></div>
+  <div class="dbody">
+    ${d.tasks.length ? `<div class="dsec">Tasks</div><div class="ks" style="display:flex;gap:6px;flex-wrap:wrap">${d.tasks.map((k) => `<a class="chipk" href="#tasks">${esc(k)}</a>`).join('')}</div>` : ''}
+    ${d.reason ? `<div class="dsec">Started for</div><div class="line" style="margin:0">${esc(d.reason)}</div>` : ''}
+    ${d.summary ? `<div class="dsec">Outcome</div><div class="line" style="margin:0">${esc(d.summary)}</div>` : ''}
+    <div class="dsec">Prompt</div>${d.prompt ? `<div class="dprompt" id="dprompt">${esc(d.prompt)}</div>` : '<div class="muted" style="font-size:13px">Not started yet: the prompt is built when the session opens.</div>'}
+    <div class="dsec">Conversation · ${msgs.length}</div>
+    <div class="msgs">${msgs.map((m) => `<div class="mg ${m.kind === 'text' ? m.role : m.kind}">${m.kind === 'text' ? `<time>${m.role === 'user' ? 'Input' : 'Agent'} · ${esc(hhmm(m.at))}</time>` : ''}${esc(m.text)}</div>`).join('') || '<div class="muted" style="font-size:13px">No messages read yet.</div>'}</div>
+    <div class="dsec">Session</div><div class="dfoot"><code>${esc(d.id)}</code></div>
+  </div>`;
+}
+async function openSession(id) {
+  DR = id; clearTimeout(drTimer);
+  const el = $('#drawer'); el.classList.add('on'); el.setAttribute('aria-hidden', 'false'); $('#scrim').classList.add('on');
+  document.querySelectorAll('.sl').forEach((r) => r.classList.toggle('cur', r.dataset.sess === id));
+  try {
+    const r = await fetch(`/api/session/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    if (DR !== id) return;
+    if (!r.ok) { el.innerHTML = '<div class="dh"><h3>Session not found</h3><button class="icon-btn" data-close>✕</button></div>'; return; }
+    const d = await r.json(); const body = el.querySelector('.dbody'), top = body ? body.scrollTop : 0, atEnd = body && body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    el.innerHTML = drawerHtml(d);
+    const nb = el.querySelector('.dbody'); if (nb) nb.scrollTop = body ? (atEnd && d.status === 'in-process' ? nb.scrollHeight : top) : 0;
+    if (d.status === 'in-process' || d.status === 'in-queue' || d.status === 'pending') drTimer = setTimeout(() => DR === id && openSession(id), 10000);
+  } catch { /* the next open retries */ }
+}
+function closeDrawer() { DR = null; clearTimeout(drTimer); $('#drawer').classList.remove('on'); $('#drawer').setAttribute('aria-hidden', 'true'); $('#scrim').classList.remove('on'); document.querySelectorAll('.sl.cur').forEach((r) => r.classList.remove('cur')); }
 function render() {
   const s = S; if (!s) return;
   const d = derive(s);
@@ -551,11 +657,14 @@ function render() {
   setCount('#n-tasks', d.open.length);
   setCount('#n-shipped', d.shippedF.length);
   setCount('#n-health', d.failed24 + s.redo.length, d.failed24 ? 'bad' : 'hot');
+  $('#n-sessions').textContent = (s.sessions || []).length;
   $('#n-effect').textContent = s.effect?.total?.sessions ? pct(s.effect.total.movedShare) : '–';
   for (const b of document.querySelectorAll('#nav [data-view]')) b.classList.toggle('on', b.dataset.view === F.view);
   const app = $('#app'); app.dataset.view = F.view;
+  const fid = document.activeElement?.id, fpos = document.activeElement?.selectionStart;
   app.innerHTML = (VIEW_FN[F.view] ?? vOverview)(s, d) + `<p class="foot">Live view of the agent-hq workspace · ${plural(s.agents.length, 'agent')} · sources: ${esc(s.sourcesEnabled.join(', ') || 'none enabled')}</p>`;
   for (const el of app.querySelectorAll('[data-count]')) countUp(el, Number(el.textContent));
+  if (fid === 'sess-q') { const i = $('#sess-q'); i?.focus(); try { i?.setSelectionRange(fpos, fpos); } catch { /* none */ } }
   applyFilter();
   tick();
 }
@@ -590,6 +699,9 @@ function connect() {
 }
 connect();
 setInterval(() => { if (Date.now() - lastBeat > 45000) { setLive('off', 'Stale'); connect(); reload(); } }, 15000);
+const sessRefresh = () => { const b = $('#sess-body'); if (b) { b.innerHTML = sessBody(); $('#sess-count').textContent = `${sessRows().length} of ${(S.sessions || []).length}`; } saveSF(); };
+document.addEventListener('input', (e) => { if (e.target.id === 'sess-q') { SF.q = e.target.value; sessRefresh(); } });
+document.addEventListener('change', (e) => { if (e.target.id === 'sess-status') { SF.status = e.target.value; sessRefresh(); } if (e.target.id === 'sess-sort') { SF.sort = e.target.value; sessRefresh(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { reload(); if (Date.now() - lastBeat > 45000) connect(); } });
 addEventListener('online', () => { connect(); reload(); });
 addEventListener('hashchange', () => { const h = fromHash(); if (h && h !== F.view) { F.view = h; saveF(); render(); } });
@@ -597,6 +709,8 @@ addEventListener('hashchange', () => { const h = fromHash(); if (h && h !== F.vi
 // ---------- input ----------
 $('#q').addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); render(); });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && DR) { closeDrawer(); return; }
+  if (e.key === 'Enter' && e.target.matches?.('.sl')) openSession(e.target.dataset.sess);
   const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
   if (e.key === '/' && !inField) { e.preventDefault(); $('#q').focus(); }
   if (e.key === 'Escape' && document.activeElement === $('#q')) { $('#q').value = ''; q = ''; $('#q').blur(); render(); }
@@ -604,6 +718,8 @@ document.addEventListener('keydown', (e) => {
 $('#refresh').addEventListener('click', async (e) => { const b = e.currentTarget; b.classList.add('spin'); await reload(); b.classList.remove('spin'); });
 document.addEventListener('toggle', (e) => { const d = e.target; if (d.matches?.('.dayrow') && !q) d.open ? openDays.add(d.dataset.day) : openDays.delete(d.dataset.day); }, true);
 document.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-close]') || e.target.id === 'scrim') { closeDrawer(); return; }
+  const ss = e.target.closest('[data-sess]'); if (ss) { e.stopPropagation(); openSession(ss.dataset.sess); return; }
   const act = e.target.closest('button.act');
   if (act) {
     const id = act.dataset.id;

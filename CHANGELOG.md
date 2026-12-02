@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sessions in the store: every job is a session row from the queue on (`in-queue`, `pending`, `in-process`, `done`, `stuck`, `failed`, `killed`) with its prompt, linked tasks and condensed conversation. The board gets a Sessions page (search, status filter, sort, newest first) and a drawer; open tasks list their sessions.
+
 ## 0.2.0 (2026-12-01)
 
 - Outcome judge: a separate, tool-less model call grades every finished session (moved / partial / no-op / harm, worth it, cause, one fix); quotes must be in the evidence or the verdict is not counted. `hq judge`, `hq effect`.

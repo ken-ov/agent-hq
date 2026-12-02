@@ -13,6 +13,7 @@ import { tasks, redoItems, stopped, ws } from '../core/workspace.mjs';
 import { all, kv } from '../core/store.mjs';
 import { agentsHealth, attention, pipeline, shipped, recentRuns, STAGES } from '../core/health.mjs';
 import { effect } from '../core/effect.mjs';
+import { list as sessionList, detail as sessionDetail } from '../core/sessions.mjs';
 
 // Effectiveness reads git and every verdict: rebuilt at most once a minute, not on every 4 s snapshot.
 let effectCache = { at: 0, value: null };
@@ -65,6 +66,7 @@ export function snapshot(cfg) {
     runs: recentRuns(25),
     sourcesEnabled: Object.entries(cfg.adapters ?? {}).filter(([, o]) => o?.enabled).map(([id]) => id),
     effect: effectCached(cfg),
+    sessions: sessionList(),
     judge: { last: kv('judge:last') },
   };
 }
@@ -118,6 +120,8 @@ export function createWebServer(cfg, env, { log = console.log } = {}) {
       req.on('close', () => clients.delete(res));
       return undefined;
     }
+    const sd = url.pathname.match(/^\/api\/session\/([A-Za-z0-9-]{2,64})$/);
+    if (req.method === 'GET' && sd) { const d = sessionDetail(sd[1]); return d ? json(res, 200, d) : json(res, 404, { error: 'not found' }); }
     // The owner's two actions on an item. Same-origin only, so another site cannot post them from the owner's browser.
     const act = url.pathname.match(/^\/api\/items\/(\d+)\/(done|dismiss)$/);
     if (req.method === 'POST' && act) {

@@ -17,6 +17,9 @@ import { brief } from './brief.mjs';
 import { stopped, redoItems, logRun } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
 import { orderReverts } from './evolve.mjs';
+import * as sess from './sessions.mjs';
+// A write to the sessions table never stops an agent.
+const safe = (fn) => { try { return fn(); } catch { return undefined; } };
 
 const nowIso = () => new Date().toISOString();
 export const AUTH_HOLD_MIN = 30;
@@ -89,6 +92,7 @@ export function composePrompt(cfg, agent, reason) {
 
 export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, cwd = HOME }) {
   const sessions = new Map(); // job id -> { session, timer }
+  const killedBy = new Set(); // session ids stopped by the time limit
   let syncing = null;
   let judging = null;
 
@@ -116,13 +120,14 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
         run("INSERT INTO jobs (agent, reason, status, created, ended) VALUES (?, ?, 'idle', ?, ?)", agent.id, `${reason}; gate: no work`, nowIso(), nowIso());
         continue;
       }
-      run("INSERT INTO jobs (agent, reason, status, created, not_before) VALUES (?, ?, 'queued', ?, ?)", agent.id, reason, nowIso(), nowIso());
+      const job = run("INSERT INTO jobs (agent, reason, status, created, not_before) VALUES (?, ?, 'queued', ?, ?)", agent.id, reason, nowIso(), nowIso());
+      safe(() => sess.queued({ job: Number(job.lastInsertRowid), agent: agent.id, reason }));
       planned.push({ agent: agent.id, reason });
     }
     return planned;
   }
 
-  function finish(job, agent, { code, output, trace }) {
+  function finish(job, agent, { code, output, trace }, sid) {
     clearTimeout(sessions.get(job.id)?.timer);
     sessions.delete(job.id);
     const said = `${output}\n${trace?.last ?? ''}`;
@@ -130,6 +135,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     if (reset) {
       kv('limit:until', reset.toISOString());
       run("UPDATE jobs SET status = 'queued', not_before = ?, pid = NULL WHERE id = ?", reset.toISOString(), job.id);
+      safe(() => sess.requeued(sid, { job: job.id, agent: agent.id, reason: job.reason, notBefore: reset.toISOString(), why: 'usage limit' }));
       log(`usage limit: ${agent.id} requeued until ${reset.toISOString()}`);
       return;
     }
@@ -138,11 +144,13 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     if (auth) {
       kv('auth:error', JSON.stringify({ at: nowIso(), agent: agent.id, message: auth }));
       kv('auth:until', new Date(Date.now() + AUTH_HOLD_MIN * 60e3).toISOString());
+      safe(() => sess.requeued(sid, { job: job.id, agent: agent.id, reason: job.reason, why: `credential refused: ${auth}` }));
       run("UPDATE jobs SET status = 'queued', pid = NULL WHERE id = ?", job.id); // the global hold gates it; `hq resume` lifts it at once
       log(`runner credential refused (${auth}): no session starts for ${AUTH_HOLD_MIN} min; fix .env, then \`hq resume\``);
       return;
     }
     kv('auth:error', null);
+    safe(() => { if (!trace?.sessionId && output) sess.appendText(sid, lastWords(output, trace)); });
     run("UPDATE jobs SET status = 'done', ended = ?, exit_code = ?, tokens = ?, trace = ? WHERE id = ?",
       nowIso(), code, trace?.tokens?.weighted ?? null, trace ? JSON.stringify(trace) : null, job.id);
     // An agent should log its own run; when it did not, the dispatcher records what it can see.
@@ -150,6 +158,12 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       logRun({ agent: agent.id, result: code === 0 ? 'partial' : 'failed', started: job.started,
         summary: `session ended (exit ${code}) without hq log`, body: lastWords(output, trace) || '(no output)' });
     }
+    // The session's outcome is the run the agent (or the dispatcher) logged for it.
+    safe(() => {
+      const r = get('SELECT result, summary FROM runs WHERE agent = ? AND ended >= ? ORDER BY ended DESC LIMIT 1', agent.id, job.started);
+      sess.ended(sid, { code, result: r?.result ?? null, summary: r?.summary ?? lastWords(output, trace), killed: killedBy.has(sid), model: trace?.model });
+      sess.forget(sid); killedBy.delete(sid);
+    });
   }
 
   function start() {
@@ -165,13 +179,15 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       if (!agent) { run("UPDATE jobs SET status = 'dropped', ended = ? WHERE id = ?", nowIso(), job.id); continue; }
       if (!inHours(agent.hours)) continue;
       const prompt = composePrompt(cfg, agent, job.reason);
-      const session = runner.start({ agent, prompt, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME } });
       const startedAt = nowIso();
+      const sid = safe(() => sess.started({ job: job.id, agent: agent.id, reason: job.reason, prompt, startedAt })) ?? null;
+      const session = runner.start({ agent, prompt, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME }, onLine: sid ? (l) => safe(() => sess.append(sid, l)) : undefined });
+      if (sid) safe(() => sess.upsertSession({ id: sid, pid: session.pid ?? null }));
       run("UPDATE jobs SET status = 'running', started = ?, pid = ? WHERE id = ?", startedAt, session.pid ?? null, job.id);
-      const timer = setTimeout(() => { log(`timeout: killing ${agent.id}`); session.kill(); }, (agent.timeoutMin ?? cfg.runner.timeoutMin ?? 60) * 60e3);
+      const timer = setTimeout(() => { log(`timeout: killing ${agent.id}`); if (sid) killedBy.add(sid); session.kill(); }, (agent.timeoutMin ?? cfg.runner.timeoutMin ?? 60) * 60e3);
       timer.unref?.();
       sessions.set(job.id, { session, timer });
-      session.done.then((r) => finish({ ...job, started: startedAt }, agent, r));
+      session.done.then((r) => finish({ ...job, started: startedAt }, agent, r, sid));
       started.push({ agent: agent.id, reason: job.reason });
     }
     return started;
@@ -179,6 +195,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
 
   /** Jobs marked running by a dispatcher that died: back to the queue. */
   function recover() {
+    safe(() => sess.recoverSessions());
     const n = run("UPDATE jobs SET status = 'queued', pid = NULL WHERE status = 'running'").changes;
     if (n) log(`requeued ${n} job(s) left running by a previous dispatcher`);
   }

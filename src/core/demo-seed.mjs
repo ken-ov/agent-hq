@@ -96,6 +96,12 @@ function seedEffect(now) {
     const trace = { sessionId: null, model: 'demo', tools: { Bash: 6, Read: 9, Edit: outcome === 'moved' ? 3 : 0 }, work: outcome === 'moved' ? [`hq log --agent ${agent} --result done`] : [], files: [], last: what, tokens: { weighted: tokens }, costUsd: null, turns: null };
     const r = run("INSERT INTO jobs (agent, reason, status, created, started, ended, not_before, exit_code, tokens, trace) VALUES (?, ?, 'done', ?, ?, ?, ?, 0, ?, ?)",
       agent, agent === 'supervisor' ? 'runs to review' : agent === 'triage' ? 'new inbox item(s) for pm' : 'cadence', start.toISOString(), start.toISOString(), end.toISOString(), start.toISOString(), tokens, JSON.stringify(trace));
+    // The same session as a row the board lists: prompt, status, a short conversation.
+    const sid = `s${Number(r.lastInsertRowid)}-${start.getTime()}`;
+    const st = outcome === 'harm' ? 'failed' : outcome === 'moved' ? 'done' : outcome === 'partial' ? 'stuck' : 'done';
+    upsert('sessions', { id: sid, routine: agent, status: st, reason: agent === 'triage' ? 'new inbox item(s) for pm' : 'cadence', prompt: `## This run\n- Agent: \`${agent}\`\n- Why now: demo\n\n---\n\n(the agent's procedure and the brief)`, job_id: Number(r.lastInsertRowid), summary: what, result: st === 'done' ? 'done' : st === 'stuck' ? 'partial' : 'failed', created_at: start.toISOString(), started_at: start.toISOString(), ended_at: end.toISOString(), updated_at: end.toISOString() }, 'id');
+    [['assistant', 'tool', 'Bash · hq brief'], ['assistant', 'text', what], ['assistant', 'tool', `Bash · hq log --agent ${agent} --result ${st === 'done' ? 'done' : 'partial'}`]].forEach(([role, kind, text], i) => upsert('session_messages', { session_id: sid, idx: i, role, kind, text, at: end.toISOString() }, 'session_id,idx'));
+    for (const key of ['DEMO-12', 'DEMO-14', 'DEMO-15'].filter((_, i) => (Number(r.lastInsertRowid) + i) % 2 === 0)) upsert('session_tasks', { session_id: sid, task_key: key }, 'session_id,task_key');
     upsert('outcomes', {
       job: Number(r.lastInsertRowid), agent, started: start.toISOString(), ended: end.toISOString(), minutes, tokens, reason: 'demo',
       outcome, worth: worth ? 1 : 0, what, cause, why, fix, evidence: JSON.stringify([`Its last words: ${what}`]), confidence: 0.8, grounded: 1, judge: 'demo', at: end.toISOString(),
