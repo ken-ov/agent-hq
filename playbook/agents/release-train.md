@@ -24,7 +24,8 @@ watch window that catches a bad release before users report it. Only what is pro
 6. **Announce.** `hq post --channel <release channel> --key release-<date> -` with the tasks shipped (the gate refuses a second post the same day).
 7. **Watch.** For the watch window (default 60 min, a later run if needed): new alerts or error-rate changes linked to the release → treat as step 5.
 8. **Close out** (from the day after the train): a task is on production when it is done, or every repo it has a PR in has a PR merged
-   into the production branch that is deployed. Move every task that is not to the next train; add ` (completed)` to the train's
+   into the production branch that is deployed. A task no PR names is unknown: check it on production by hand before you decide.
+   Move every task that is not on production to the next train; add ` (completed)` to the train's
    view/list title (same link); mark the train completed so no job or message touches it again.
 9. `hq release RELEASE-<date>`, `hq log --agent release-train --result done`: on board / left off (with why), release PR, smoke result, watch result.
 
