@@ -16,7 +16,8 @@ watch window that catches a bad release before users report it. Only what is pro
    in each release repo. A release branch with no commits of its own is fast-forwarded to the production head (never forced).
    Most of these trains start empty.
    **Sweep first, every working run, then board.** Every task of the team in review or verified on the test environment that is on no train, not held,
-   has a PR and is not on production yet goes on the next train whose cutoff is still ahead; miss none. Tell each author in the
+   has a PR and is not on production yet goes on the next train whose cutoff is still ahead (a task whose code is already merged to the integration branch goes on the next train even after its cutoff); miss none.
+   **Cutoff is about code, not status.** At a train's cutoff only tasks whose code is not merged to the integration branch (in progress, a PR still open, no PR) move to the next train; a task in review whose PRs are merged stays and is verified on the test environment before the train leaves. Each moved task is listed with its reason. Tell each author in the
    train's thread, naming the train ("Fri Dec 4 train: picked up @author TASK-1, TASK-2"); no thread yet → the train's
    announcement lists and tags them. Never tag the owner or people outside the team.
    **Board the train.** For each merged PR: its task verified on the test environment with evidence → on board. Not verified,
