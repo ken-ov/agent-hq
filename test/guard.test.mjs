@@ -46,3 +46,13 @@ test('shell writes into protected paths are refused', () => {
   assert.equal(d('dev', 'Bash', { command: 'echo {} | tee src/core/guard.mjs' }).allow, false);
   assert.equal(d('dev', 'Bash', { command: 'cat src/core/guard.mjs > /tmp/copy' }).allow, true);
 });
+
+test('prod hosts: a write call is refused, a read and a non-prod host pass; allowProdWrite lifts it', () => {
+  const c = { agents: [{ id: 'dev' }, { id: 'ops', allowProdWrite: true }], guard: { prodHosts: { hosts: ['example.com', '*.example.com'], nonProd: '^(rc|dev|staging)$|-(rc|dev|staging)$' } } };
+  const b = (agent, command) => decide(c, agent, 'Bash', { command }, HOME).allow;
+  for (const w of ['curl -X POST https://app.example.com/api/publish', 'curl -sSX DELETE https://api.example.com/x', 'curl -d a=1 https://example.com/x', 'wget --post-data=x https://api.example.com/a', 'http PUT https://api.example.com/a', `node -e "fetch('https://api.example.com/x', { method: 'POST' })"`]) assert.equal(b('dev', w), false, w);
+  for (const r of ['curl https://app.example.com/api/x', 'curl -I https://example.com', 'curl -X POST https://app-rc.example.com/x', 'curl -X POST https://api.staging.example.com/x', 'echo curl -X POST https://app.example.com', 'curl -X POST https://example.org/x']) assert.equal(b('dev', r), true, r);
+  assert.equal(b('ops', 'curl -X POST https://app.example.com/api/publish'), true);
+  assert.match(decide(c, 'dev', 'Bash', { command: 'curl -X POST https://app.example.com/p' }, HOME).reason, /GET only/);
+  assert.equal(decide({ agents: [{ id: 'dev' }] }, 'dev', 'Bash', { command: 'curl -X POST https://app.example.com/p' }, HOME).allow, true);
+});

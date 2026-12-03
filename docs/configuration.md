@@ -20,7 +20,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
   },
   "adapters": {                            // see docs/adapters.md; "enabled" + the adapter's own options
     "slack":  { "enabled": true, "channels": ["#team", "C00000000"], "lookbackDays": 14 },
-    "linear": { "enabled": true, "teamId": "<uuid>", "firstSyncDays": 30 },
+    "linear": { "enabled": true, "teamId": "<uuid>", "firstSyncDays": 30,
+                "projects": [{ "name": "Web", "id": "<uuid>", "state": "started" }] },  // optional: set = every created issue names an open one
     "github": { "enabled": true, "repos": ["org/repo"] },
     "gmail":  { "enabled": true, "queries": ["in:inbox is:unread newer_than:3d"] },
     "sentry": { "enabled": true, "org": "org", "projects": ["web"], "baseUrl": "https://sentry.io" },
@@ -62,6 +63,7 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
       "writable": ["../my-repo/**"],       // extra paths it may write (guard)
       "deny": [{ "pattern": "terraform\\s+apply", "why": "infra changes need the owner" }],
       "allowMerge": false,                 // permit `gh pr merge`
+      "allowProdWrite": false,             // permit write calls to guard.prodHosts
       "enabled": true
     }
   ],
@@ -72,7 +74,11 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
   "guard": {
     "writable": ["workspace/**"],          // every agent may write here
     "protected": [],                       // added to the built-in list (config, .env, src, bin, rules, the judge prompt)
-    "deny": []                             // extra { pattern, why } shell rules for every agent
+    "deny": [],                            // extra { pattern, why } shell rules for every agent
+    "prodHosts": {                         // optional: curl/wget/httpie/inline-fetch writes to these hosts are refused (GET only on prod)
+      "hosts": ["example.com", "*.example.com"],
+      "nonProd": "^(rc|dev|staging)$|-(rc|dev|staging)$"   // a DNS label that marks a host as not production
+    }
   },
   "web": { "port": 4400, "user": "admin" } // password: HQ_WEB_PASSWORD in .env
 }

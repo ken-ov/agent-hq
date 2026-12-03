@@ -10,6 +10,7 @@
 // This is a guard rail, not a security boundary: a session with a shell can still build an evasion. Pair it with review.
 import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prodWriteRefusal } from './prod-write.mjs';
 
 export const DEFAULT_PROTECTED = ['hq.config.json', '.env', '.env.*', 'src/**', 'bin/**', 'playbook/expectations.md', 'playbook/roles.md', 'playbook/rules/**', 'playbook/judge.md'];
 
@@ -61,6 +62,8 @@ export function decide(cfg, agentId, tool, input = {}, home = process.cwd()) {
       if (r.unless && agent[r.unless]) continue;
       if (new RegExp(r.pattern, 'i').test(cmd)) return { allow: false, reason: `refused: ${r.why} (${r.pattern})` };
     }
+    // On production a check is navigate + GET only: no write call to a guard.prodHosts host unless the agent has allowProdWrite.
+    if (cfg.guard?.prodHosts && !agent.allowProdWrite) { const why = prodWriteRefusal(cmd, cfg.guard.prodHosts); if (why) return { allow: false, reason: `refused: ${why}` }; }
     // A shell write into a protected path (> file, tee file, sed -i file, mv/cp/rm/truncate file).
     for (const target of shellWriteTargets(cmd)) {
       const abs = isAbsolute(target) ? target : resolve(home, target.replace(/^~\//, `${process.env.HOME}/`));

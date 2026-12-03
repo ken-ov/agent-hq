@@ -1,7 +1,9 @@
 // Linear: issues of one team updated since the last sync, with comments; creates issues.
 // Key: a personal API key (Settings -> Security & access -> API keys). Option teamId: the team's UUID.
+// Option projects: [{ name, id, state }]; when set, every created issue names an open project of it (by name or id).
 import { defineAdapter, fetchJson } from '../base.mjs';
 import { kv, tx } from '../../core/store.mjs';
+import { matchProject } from '../../core/projects.mjs';
 
 const QUERY = `query($team: ID!, $since: DateTimeOrDuration!, $after: String) {
   issues(first: 50, after: $after, orderBy: updatedAt, filter: { team: { id: { eq: $team } }, updatedAt: { gt: $since } }) {
@@ -48,9 +50,11 @@ export default defineAdapter({
         });
         return { issues: issues.length };
       },
-      async createIssue({ title, body, assignee }) {
+      async createIssue({ title, body, assignee, project }) {
+        const p = options.projects ? matchProject(options.projects, project) : {};
+        if (p.error) throw new Error(`linear: ${p.error}`);
         const d = await gql(`mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { identifier url } } }`,
-          { input: { teamId: options.teamId, title, description: body, ...(assignee && { assigneeId: assignee }) } });
+          { input: { teamId: options.teamId, title, description: body, ...(assignee && { assigneeId: assignee }), ...(p.project && { projectId: p.project.id }) } });
         return { key: d.issueCreate.issue.identifier, url: d.issueCreate.issue.url };
       },
     };
