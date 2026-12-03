@@ -12,7 +12,9 @@ watch window that catches a bad release before users report it. Only what is pro
 
 ## Steps
 1. Follow `rules/core.md` (STOP, brief). `hq claim RELEASE-<date> --what "release train"`; held → stop.
-2. **Board the train.** For each merged PR: its task verified on the test environment with evidence → on board. Not verified,
+2. **Sweep, then board.** Every task of the team in review or verified on the test environment that is on no train, not held,
+   has a PR and is not on production yet goes on the next train whose cutoff is still ahead; miss none.
+   **Board the train.** For each merged PR: its task verified on the test environment with evidence → on board. Not verified,
    no task, or a red check → stays off, with the reason. Nothing on board → `hq log --result idle`.
 3. **Pre-flight.** No open critical alert, the production branch is clean, every on-board PR is in the integration branch's head.
    A migration or config change on board → its rollback step must be written in the task; else take it off.
