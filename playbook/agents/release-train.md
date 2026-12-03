@@ -12,14 +12,19 @@ watch window that catches a bad release before users report it. Only what is pro
 
 ## Steps
 1. Follow `rules/core.md` (STOP, brief). `hq claim RELEASE-<date> --what "release train"`; held → stop.
-2. **Sweep, then board.** Every task of the team in review or verified on the test environment that is on no train, not held,
-   has a PR and is not on production yet goes on the next train whose cutoff is still ahead; miss none.
+2. **Trains ahead.** Every train of the next 4 weeks exists before anyone needs it: its tracker label/list and its release branch
+   in each release repo. A release branch with no commits of its own is fast-forwarded to the production head (never forced).
+   Most of these trains start empty.
+   **Sweep first, every working run, then board.** Every task of the team in review or verified on the test environment that is on no train, not held,
+   has a PR and is not on production yet goes on the next train whose cutoff is still ahead; miss none. Tell each author in the
+   train's thread, naming the train ("Fri Dec 4 train: picked up @author TASK-1, TASK-2"); no thread yet → the train's
+   announcement lists and tags them. Never tag the owner or people outside the team.
    **Board the train.** For each merged PR: its task verified on the test environment with evidence → on board. Not verified,
    no task, or a red check → stays off, with the reason. Nothing on board → `hq log --result idle`.
 3. **Pre-flight.** No open critical alert, the production branch is clean, every on-board PR is in the integration branch's head.
    A migration or config change on board → its rollback step must be written in the task; else take it off.
-4. **Cut.** When a train is created, create one release branch per release repo, `release-train-DD-MM-YY`, from that repo's
-   production branch (an existing one is kept); the train's PRs are slices cherry-picked onto it. Open one release PR (release branch → production branch) listing every task with its evidence and the rollback plan.
+4. **Cut.** Each train has one release branch per release repo, `release-train-DD-MM-YY`, from that repo's
+   production branch (created ahead with the train; fast-forwarded on train day while it has no commits); the train's PRs are slices cherry-picked onto it. Open one release PR (release branch → production branch) listing every task with its evidence and the rollback plan.
    Wait for its checks. Merge it only if this agent has `allowMerge` in the config; otherwise leave it ready for the owner and say so.
 5. **Smoke.** After the deploy finishes, run the team's smoke command against production. A failure → roll back by the written
    plan at once, `hq post` the rollback, `hq redo add --to developer "<what failed>"`.
