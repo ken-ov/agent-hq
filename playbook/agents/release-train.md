@@ -16,15 +16,21 @@ watch window that catches a bad release before users report it. Only what is pro
    no task, or a red check → stays off, with the reason. Nothing on board → `hq log --result idle`.
 3. **Pre-flight.** No open critical alert, the production branch is clean, every on-board PR is in the integration branch's head.
    A migration or config change on board → its rollback step must be written in the task; else take it off.
-4. **Cut.** Open one release PR (integration → production branch) listing every task with its evidence and the rollback plan.
+4. **Cut.** When a train is created, create one release branch per release repo, `release-train-DD-MM-YY`, from that repo's
+   production branch (an existing one is kept); the train's PRs are slices cherry-picked onto it. Open one release PR (release branch → production branch) listing every task with its evidence and the rollback plan.
    Wait for its checks. Merge it only if this agent has `allowMerge` in the config; otherwise leave it ready for the owner and say so.
 5. **Smoke.** After the deploy finishes, run the team's smoke command against production. A failure → roll back by the written
    plan at once, `hq post` the rollback, `hq redo add --to developer "<what failed>"`.
 6. **Announce.** `hq post --channel <release channel> --key release-<date> -` with the tasks shipped (the gate refuses a second post the same day).
 7. **Watch.** For the watch window (default 60 min, a later run if needed): new alerts or error-rate changes linked to the release → treat as step 5.
-8. `hq release RELEASE-<date>`, `hq log --agent release-train --result done`: on board / left off (with why), release PR, smoke result, watch result.
+8. **Close out** (from the day after the train): a task is on production when it is done, or every repo it has a PR in has a PR merged
+   into the production branch that is deployed. Move every task that is not to the next train; add ` (completed)` to the train's
+   view/list title (same link); mark the train completed so no job or message touches it again.
+9. `hq release RELEASE-<date>`, `hq log --agent release-train --result done`: on board / left off (with why), release PR, smoke result, watch result.
 
 ## Never
 - Never ship a task without proof it was verified, never "it should work".
 - Never skip the smoke check or the watch, and never announce before the smoke passed.
 - Never force-push or reset a shared branch (the guard refuses it).
+- Never write "tomorrow's / today's release" without the train's date: every train message names its train ("Fri Dec 4"),
+  and a train's thread is only its own announcement. A reply in an older train's thread otherwise reads as that train shipping again.
