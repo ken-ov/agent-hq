@@ -52,6 +52,26 @@ export function changes(days, root = ROOT) {
   return r.stdout.split('\n').filter(Boolean).map((l) => { const [commit, at, ...s] = l.split('\t'); return { commit, at, title: s.join('\t') }; });
 }
 
+/**
+ * Pure: a job reason ("needs-you + new ask: held #4", "cadence (120 min) + slot 10:00") -> its job kinds, one per merged reason, ids
+ * and times dropped. A count of short sessions says a start cost was paid for little work; the kinds say which rule to answer with
+ * no model instead (a longer hold only moves the number).
+ */
+export function reasonKinds(reason = '') {
+  return String(reason).split(' + ').map((r) => r.trim()).filter(Boolean).map((r) => {
+    const needs = /^needs ([a-z]):/.exec(r); if (needs) return `needs ${needs[1]}:`;
+    if (/^(fallback )?cadence/.test(r)) return 'cadence';
+    if (r.startsWith('new ask')) return 'new ask';
+    return /^[a-z][\w-]*/i.exec(r)?.[0] ?? r.slice(0, 20);
+  });
+}
+/** Pure: jobs -> "needs-you 3, new ask 2" (each kind once per job, commonest first). */
+export function kindCounts(js = []) {
+  const n = {};
+  for (const j of js) for (const k of new Set(reasonKinds(j.reason))) n[k] = (n[k] ?? 0) + 1;
+  return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ${c}`).join(', ');
+}
+
 /** Pure-ish: the no-model counts over `hours`, from the jobs table. */
 export function machine(hours = 24, nowMs = Date.now()) {
   const since = new Date(nowMs - hours * H).toISOString();
@@ -66,6 +86,7 @@ export function machine(hours = 24, nowMs = Date.now()) {
     hours, sessions: sessions.length, idleChecks: jobs.filter((j) => j.status === 'idle').length, failed, minutes, tokens,
     backlogH: oldest ? Math.round((nowMs - Date.parse(oldest)) / H) : 0,
     tiny: ended.filter((j) => Date.parse(j.ended) - Date.parse(j.started) < 4 * 60e3).length,
+    tinyKinds: kindCounts(ended.filter((j) => Date.parse(j.ended) - Date.parse(j.started) < 4 * 60e3)),
   };
 }
 
@@ -111,6 +132,6 @@ export function effectText(e) {
     ...e.byAgent.map((r) => `- ${r.agent}: ${r.sessions} sessions, moved ${r.moved}, no-op ${r.noop}, not worth ${r.notWorth}, ${k(r.tokens)}`),
     ...(e.causes.length ? ['Where the waste is:', ...e.causes.map((c) => `- ${c.cause}: ${c.n} sessions, ${k(c.tokens)} tokens, ${c.minutes} min`)] : []),
     ...(e.fixes.length ? ['What to fix (the judge, newest first):', ...e.fixes.slice(0, 5).map((f) => `- ${f.agent}: ${f.fix}`)] : []),
-    `Machine counts, last ${m.hours} h: ${m.sessions} sessions, ${m.idleChecks} idle gate checks, ${m.failed} failed, ${m.minutes} min, ${k(m.tokens)} tokens, ${m.tiny} under 4 min, oldest queued job ${m.backlogH} h`,
+    `Machine counts, last ${m.hours} h: ${m.sessions} sessions, ${m.idleChecks} idle gate checks, ${m.failed} failed, ${m.minutes} min, ${k(m.tokens)} tokens, ${m.tiny} under 4 min${m.tinyKinds ? ` (kinds: ${m.tinyKinds})` : ''}, oldest queued job ${m.backlogH} h`,
   ].join('\n');
 }

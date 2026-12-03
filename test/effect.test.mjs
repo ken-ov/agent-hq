@@ -6,7 +6,7 @@ import { run, get, kv } from '../src/core/store.mjs';
 import { init, logRun } from '../src/core/workspace.mjs';
 import { claudeStreamTrace, textTrace } from '../src/runners/trace.mjs';
 import { dossier, parseVerdict, pending, judgePending, judgeDue } from '../src/core/judge.mjs';
-import { tally, changeEffect, effect } from '../src/core/effect.mjs';
+import { tally, changeEffect, effect, effectText } from '../src/core/effect.mjs';
 import { failsInRow, attention, stageOf, agentsHealth } from '../src/core/health.mjs';
 import { authError } from '../src/core/dispatcher.mjs';
 
@@ -143,4 +143,17 @@ test('guard: no agent rewrites its own procedure or a reviewer\'s, even inside i
   assert.equal(w('playbook/agents/supervisor.md'), false);
   assert.equal(w('playbook/judge.md'), false);
   assert.equal(w('src/core/judge.mjs'), false);
+});
+
+test('short sessions are named by the job kinds behind them (reasonKinds, kindCounts, machine tinyKinds)', async () => {
+  const { reasonKinds, kindCounts } = await import('../src/core/effect.mjs');
+  assert.deepEqual(reasonKinds('needs-you + new ask: held #4 #5'), ['needs-you', 'new ask']);
+  assert.deepEqual(reasonKinds('needs m:abc + needs t:KEY-1'), ['needs m:', 'needs t:']);
+  assert.deepEqual(reasonKinds('fallback cadence (180 min) + alert 17962.1 + slot 2026-12-01 10:00'), ['cadence', 'alert', 'slot']);
+  assert.equal(kindCounts([{ reason: 'needs-you' }, { reason: 'needs-you + new ask: #5' }, { reason: 'new ask: #6' }, { reason: 'alert 1' }]), 'needs-you 2, new ask 2, alert 1');
+  const id = Number(run("INSERT INTO jobs (agent, reason, status, created, started, ended) VALUES ('triage', 'alert 123.4', 'done', ?, ?, ?)", minutesAgo(10), minutesAgo(10), minutesAgo(9)).lastInsertRowid);
+  const e = effect(cfg);
+  assert.match(e.machine.tinyKinds, /\balert \d+/);
+  assert.match(effectText(e), /under 4 min \(kinds: [^)]*alert/);
+  run('DELETE FROM jobs WHERE id = ?', id);
 });
