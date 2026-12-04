@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { loadConfig } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
 import { brief } from '../src/core/brief.mjs';
-import { teamActivity, workingHours, liveReport } from '../src/core/team-activity.mjs';
+import { teamActivity, workingHours, liveReport, parseNote } from '../src/core/team-activity.mjs';
 
 const wed = Date.parse('2026-12-02T05:00:00Z');
 const ago = (h) => new Date(wed - h * 3600e3).toISOString();
@@ -65,4 +65,14 @@ test('team activity reads the store for the configured team, and the brief shows
   assert.equal(rows[0].newest.source, 'demo message');
   assert.equal(rows[0].open[0].blocker, 'Blocked');
   assert.match(brief(cfg), /## Team activity[\s\S]*- Alice: demo message .* · open 1 \(blocked: TA-1\)/);
+});
+
+test('team activity: a task note with blocker, owner and next, newer than the issue update and under noteDays old, names the blocker; older than the issue, partial or expired does not', () => {
+  const note = (h, extra = {}) => ({ at: wed - h * 3600e3, blocker: 'waits for QA', owner: 'qa', next: 'verify', ...extra });
+  const issues = ['C-1', 'C-4', 'C-5', 'C-6'].map((key) => ({ key, assignee: 'LN', state: 'In Review', state_type: 'started', updated_at: ago(60), labels: '' }));
+  const rows = teamActivity({ people, now: wed, issues, notes: { 'C-1': note(2), 'C-4': note(80), 'C-5': note(2, { next: '' }), 'C-6': note(24 * 9) } });
+  assert.equal(rows[0].stuck.join(), 'C-4,C-5,C-6');
+  assert.match(rows[0].open.find((o) => o.key === 'C-1').blocker, /^note:/);
+  const pn = parseNote('# C-1\nblocker: waits for QA\nowner: qa\nnext: verify\nupdated: 2026-12-04T08:00:00Z by someone\n');
+  assert.deepEqual([pn.blocker, pn.owner, pn.next, pn.at], ['waits for QA', 'qa', 'verify', Date.parse('2026-12-04T08:00:00Z')]);
 });

@@ -21,7 +21,9 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
   "teamActivity": {                        // `hq team` and the brief's Team activity section
     "silentHours": 24,                     // working hours with no message or comment before a teammate shows SILENT
     "workDays": [1, 2, 3, 4, 5],           // 0 = Sunday; other days do not age evidence or tasks
-    "utcOffsetMinutes": 0                  // the team's clock, e.g. 420 for UTC+7
+    "utcOffsetMinutes": 0,                 // the team's clock, e.g. 420 for UTC+7
+    "notesDir": "workspace/task-notes",    // optional: <KEY>.md notes (blocker:, owner:, next:, updated:) name a started task's blocker
+    "noteDays": 7                          // a note counts while newer than the issue update and younger than this
   },
   "adapters": {                            // see docs/adapters.md; "enabled" + the adapter's own options
     "slack":  { "enabled": true, "channels": ["#team", "C00000000"], "lookbackDays": 14 },

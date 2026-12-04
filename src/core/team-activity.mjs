@@ -4,11 +4,20 @@
 // UTC offset come from config `teamActivity` (defaults: Mon-Fri, UTC, silent after 24 working hours).
 // Rules: a person with no evidence within the silent limit is `silent`; a started task idle that long with no blocker named
 // (in its state or labels) is `stuck`. The pure functions take plain rows, so they run without a store.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { all } from './store.mjs';
 
-export const DEFAULTS = { silentHours: 24, workDays: [1, 2, 3, 4, 5], utcOffsetMinutes: 0 };
+export const DEFAULTS = { silentHours: 24, workDays: [1, 2, 3, 4, 5], utcOffsetMinutes: 0, noteDays: 7 };
 const HOUR = 3600e3;
 const BLOCKER = /block|wait|hold/i;
+/** A task note (a file named <KEY>.md in config `teamActivity.notesDir`): lines `blocker:`, `owner:`, `next:` and `updated: <ISO> [by <who>]`. */
+export function parseNote(text) {
+  const f = (name) => text.match(new RegExp(`^${name}:[ \\t]*(.*)$`, 'mi'))?.[1]?.trim() ?? '';
+  return { blocker: f('blocker'), owner: f('owner'), next: f('next'), at: Date.parse(f('updated').match(/^\S+/)?.[0] ?? '') };
+}
+// A note names the blocker only while it is current: complete, newer than the issue's last update, younger than `noteDays`.
+const noteCurrent = (n, issueAt, now, days) => Boolean(n?.blocker && n.owner && n.next) && Number.isFinite(n.at) && n.at > issueAt && now - n.at < days * 864e5;
 const isOpen = (i) => !['completed', 'canceled', 'duplicate'].includes(i.state_type);
 
 /** Working hours between two instants (ms), counting only workDays (0 = Sunday) in the given UTC offset; one decimal. */
@@ -24,10 +33,10 @@ export function workingHours(from, to, { workDays = DEFAULTS.workDays, utcOffset
 
 /**
  * people: { short: { name, ids: { <source>: <external id> } } }; messages and comments: [{ source, author, at }];
- * issues: [{ key, source?, assignee, state, state_type, updated_at, labels }]; now: ms.
+ * issues: [{ key, source?, assignee, state, state_type, updated_at, labels }]; notes: { <key>: parseNote(...) } (names a blocker, see noteCurrent); now: ms.
  * One row per person: { person, name, newest: { at, source } | null, ageWh, silent, open: [{ key, state, idleWh, blocker }], stuck: [keys] }.
  */
-export function teamActivity({ people, messages = [], comments = [], issues = [], now = Date.now(), settings = {} }) {
+export function teamActivity({ people, messages = [], comments = [], issues = [], notes = {}, now = Date.now(), settings = {} }) {
   const s = { ...DEFAULTS, ...settings };
   const wh = (from) => workingHours(from, now, s);
   // A row with a source matches only that source's id; a row without one matches any of the person's ids.
@@ -40,7 +49,8 @@ export function teamActivity({ people, messages = [], comments = [], issues = []
     const newest = ev[0] ? { at: new Date(ev[0].at).toISOString(), source: ev[0].source } : null;
     const ageWh = newest ? wh(ev[0].at) : null;
     const open = issues.filter((i) => mine(p, i, 'assignee') && isOpen(i)).map((i) => {
-      const blocker = BLOCKER.test(i.state ?? '') ? i.state : (String(i.labels ?? '').split(',').find((l) => BLOCKER.test(l)) ?? null);
+      const blocker = BLOCKER.test(i.state ?? '') ? i.state : (String(i.labels ?? '').split(',').find((l) => BLOCKER.test(l))
+        ?? (noteCurrent(notes[i.key], Date.parse(i.updated_at), now, s.noteDays) ? `note: ${notes[i.key].blocker}` : null));
       return { key: i.key, state: i.state, type: i.state_type, idleWh: wh(Date.parse(i.updated_at)), blocker };
     });
     const stuck = open.filter((o) => o.type === 'started' && !o.blocker && o.idleWh > s.silentHours).sort((a, b) => b.idleWh - a.idleWh).map((o) => o.key);
@@ -65,5 +75,8 @@ export function liveReport(cfg, now = Date.now()) {
   const messages = all('SELECT source, author, MAX(at) AS at FROM messages WHERE author IS NOT NULL AND at > ? GROUP BY source, author', since);
   const comments = all('SELECT source, author, MAX(at) AS at FROM comments WHERE author IS NOT NULL AND at > ? GROUP BY source, author', since);
   const issues = all("SELECT key, source, assignee, state, state_type, updated_at, labels FROM issues WHERE assignee IS NOT NULL AND state_type NOT IN ('completed', 'canceled', 'duplicate')");
-  return teamActivity({ people: cfg.team ?? {}, messages, comments, issues, now, settings: cfg.teamActivity });
+  const notes = {};
+  const dir = cfg.teamActivity?.notesDir;
+  if (dir) try { for (const f of readdirSync(dir)) if (/\.md$/.test(f)) notes[f.slice(0, -3)] = parseNote(readFileSync(join(dir, f), 'utf8')); } catch { /* no notes yet */ }
+  return teamActivity({ people: cfg.team ?? {}, messages, comments, issues, notes, now, settings: cfg.teamActivity });
 }

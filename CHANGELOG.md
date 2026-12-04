@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Team activity: a task note (`teamActivity.notesDir/<KEY>.md` with `blocker:`, `owner:`, `next:`, `updated:`) names a started task's blocker while it is newer than the issue's last update and younger than `teamActivity.noteDays` (7), so a stuck task leaves the list only with a written blocker, owner and next step.
 - Team activity: `hq team` and a brief section show, per teammate in config `team`, the newest message or tracker comment with its age in working hours (`teamActivity.workDays`, `utcOffsetMinutes`), SILENT past `silentHours`, open tasks with their blocker, and started tasks idle past the limit with no blocker named.
 - Guard: `guard.prodHosts` refuses curl/wget/httpie/inline-fetch write calls (POST/PUT/PATCH/DELETE, a body, a form, an upload) to production hosts; on production a check is GET only. `allowProdWrite` on an agent lifts it.
 - Linear: `adapters.linear.projects` makes every created issue name an open project (by name or id); an unknown, closed or shared name is refused with the nearest names.
