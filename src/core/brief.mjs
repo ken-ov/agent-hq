@@ -3,6 +3,7 @@ import { openItems } from './inbox.mjs';
 import { claims, sources } from './board.mjs';
 import { tasks, redoItems, stopped } from './workspace.mjs';
 import { all } from './store.mjs';
+import { liveReport as teamActivity, render as renderTeamActivity } from './team-activity.mjs';
 
 const one = (s, n = 160) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -25,6 +26,10 @@ export function brief(cfg, { role, agent } = {}) {
   const mine = ownerIds.length ? all(`SELECT key, title, state, url FROM issues WHERE assignee IN (${ownerIds.map(() => '?').join(',')})
     AND state_type NOT IN ('completed', 'canceled') ORDER BY updated_at DESC LIMIT 20`, ...ownerIds) : [];
   if (mine.length) out.push(`## Tracker issues assigned to ${cfg.owner.name}`, ...mine.map((i) => `- ${i.key} [${i.state}] ${one(i.title, 90)}`), '');
+  if ((!role || role === 'pm') && Object.keys(cfg.team ?? {}).length) {
+    const lines = renderTeamActivity(teamActivity(cfg), { brief: true, silentHours: cfg.teamActivity?.silentHours });
+    out.push('## Team activity (newest evidence per teammate, `hq team`)', ...lines, '');
+  }
   const c = claims();
   if (c.length) out.push('## Claimed (do not work these)', ...c.map((x) => `- ${x.key}: ${x.owner}${x.what ? ` (${one(x.what, 60)})` : ''} until ${x.until.slice(11, 16)}`), '');
   const bad = sources().filter((s) => s.fails > 0);

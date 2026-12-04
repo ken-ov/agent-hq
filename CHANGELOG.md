@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Team activity: `hq team` and a brief section show, per teammate in config `team`, the newest message or tracker comment with its age in working hours (`teamActivity.workDays`, `utcOffsetMinutes`), SILENT past `silentHours`, open tasks with their blocker, and started tasks idle past the limit with no blocker named.
 - Guard: `guard.prodHosts` refuses curl/wget/httpie/inline-fetch write calls (POST/PUT/PATCH/DELETE, a body, a form, an upload) to production hosts; on production a check is GET only. `allowProdWrite` on an agent lifts it.
 - Linear: `adapters.linear.projects` makes every created issue name an open project (by name or id); an unknown, closed or shared name is refused with the nearest names.
 - Inbox rules hand over every guess, not only chat replies: an untagged direct message, a follow-up to an unanswered tag, an answer the owner gave to someone else in the thread, a team post with no bug word, an untagged comment on an issue the owner filed or wrote on, and mail from an address that only reads automatic (no-reply, notifications@) are `unsure` items the answered judge reads. A comment that mentions the owner (`@handle` or a profile link) is now an item on any issue.

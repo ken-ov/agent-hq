@@ -18,6 +18,11 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
   "team": {                                // people agents may recognise and tag; key = short name for `hq who`
     "alice": { "name": "Alice", "role": "frontend", "ids": { "slack": "U…" } }
   },
+  "teamActivity": {                        // `hq team` and the brief's Team activity section
+    "silentHours": 24,                     // working hours with no message or comment before a teammate shows SILENT
+    "workDays": [1, 2, 3, 4, 5],           // 0 = Sunday; other days do not age evidence or tasks
+    "utcOffsetMinutes": 0                  // the team's clock, e.g. 420 for UTC+7
+  },
   "adapters": {                            // see docs/adapters.md; "enabled" + the adapter's own options
     "slack":  { "enabled": true, "channels": ["#team", "C00000000"], "lookbackDays": 14 },
     "linear": { "enabled": true, "teamId": "<uuid>", "firstSyncDays": 30,

@@ -33,6 +33,7 @@ Read (agents start here)
   hq brief [--role pm|ta|devops] [--agent id]
   hq inbox [--role r] [--json]    hq show <item>    hq search <words>    hq who <name>
   hq status [--json]              sources, queue, claims, last run per agent
+  hq team [--json]                per teammate: newest message or comment, its age in working hours, open tasks and blockers
 
 Act (every write goes through a gate)
   hq reply <item> --confidence 0.9 [--dry-run] -       text on stdin; below reply.minConfidence it becomes a draft
@@ -202,6 +203,13 @@ const commands = {
     print({ ...Object.fromEntries(results), inbox: derive(cfg) });
   },
   async brief() { const { brief } = await import('../src/core/brief.mjs'); print(brief(loadConfig(), { role: f.role, agent: f.agent })); },
+  async team() {
+    const { liveReport, render } = await import('../src/core/team-activity.mjs');
+    const cfg = loadConfig();
+    if (!Object.keys(cfg.team ?? {}).length) die('no teammates in config: add them under "team" in hq.config.json (see config/hq.config.example.json)');
+    const rows = liveReport(cfg);
+    print(f.json ? rows : render(rows, { silentHours: cfg.teamActivity?.silentHours }).join('\n'));
+  },
   async inbox() {
     const { openItems } = await import('../src/core/inbox.mjs');
     const items = openItems({ role: f.role });

@@ -15,6 +15,7 @@ export const WORKSPACE = resolve(HOME, process.env.HQ_WORKSPACE ?? 'workspace');
 export const DEFAULTS = {
   owner: { name: 'Owner', ids: {} },
   team: {},
+  teamActivity: { silentHours: 24, workDays: [1, 2, 3, 4, 5], utcOffsetMinutes: 0 },
   adapters: { demo: { enabled: false } },
   runner: { type: 'claude-code', model: 'sonnet', maxSessions: 2, timeoutMin: 60 },
   dispatcher: { tickSeconds: 30, syncEveryMin: 5 },

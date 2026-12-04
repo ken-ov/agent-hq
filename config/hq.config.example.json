@@ -7,6 +7,7 @@
     "alice": { "name": "Alice Example", "role": "frontend", "ids": { "slack": "U11111111", "github": "alice-example" } },
     "bao": { "name": "Bao Example", "role": "backend", "ids": { "slack": "U22222222", "github": "bao-example" } }
   },
+  "teamActivity": { "silentHours": 24, "workDays": [1, 2, 3, 4, 5], "utcOffsetMinutes": 0 },
   "adapters": {
     "slack": { "enabled": false, "channels": ["#team"], "lookbackDays": 14 },
     "linear": { "enabled": false, "teamId": "your-linear-team-uuid" },
