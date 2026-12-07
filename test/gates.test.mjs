@@ -53,3 +53,21 @@ test('STOP blocks every send', async () => {
   await assert.rejects(post(cfg, [chat], { channel: '#team', text: 'x' }), /STOP/);
   rmSync(ws('STOP'));
 });
+
+test('while slack-review-required is set, an agent thread reply or reminder is refused and the owner still posts', async () => {
+  const flag = ws('state', 'slack-review-required');
+  writeFileSync(flag, '');
+  const before = sent.length;
+  process.env.HQ_AGENT = 'assistant';
+  try {
+    await assert.rejects(post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'done' }), (e) => e.code === 'review');
+    await assert.rejects(post(cfg, [chat], { channel: '#team', key: 'remind:T-1', text: 'ping' }), (e) => e.code === 'review');
+    delete process.env.HQ_AGENT;
+    const r = await post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'owner reply' });
+    assert.equal(r.sent, true);
+    assert.equal(sent.length, before + 1);
+  } finally {
+    delete process.env.HQ_AGENT;
+    rmSync(flag, { force: true });
+  }
+});
