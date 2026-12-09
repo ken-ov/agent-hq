@@ -97,7 +97,13 @@ async function init({ quiet = false } = {}) {
   // The guard hook, as project settings: sessions the dispatcher starts in this folder load it.
   const settings = join(HOME, '.claude/settings.json');
   if (!existsSync(settings)) {
-    writeFileSync(settings, `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `node "${join(ROOT, 'src/core/guard.mjs')}"` }] }] } }, null, 2)}\n`);
+    // commit-guard: a session may not commit another session's uncommitted edits in a shared working tree (src/core/commit-guard.mjs).
+    const cg = { type: 'command', command: `node "${join(ROOT, 'src/core/commit-guard.mjs')}" "${HOME}"` };
+    writeFileSync(settings, `${JSON.stringify({ hooks: {
+      PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `node "${join(ROOT, 'src/core/guard.mjs')}"` }] }, { matcher: 'Bash', hooks: [cg] }],
+      PostToolUse: [{ matcher: 'Bash|Edit|Write|MultiEdit|NotebookEdit', hooks: [cg] }],
+      SessionEnd: [{ hooks: [cg] }],
+    } }, null, 2)}\n`);
     made.push(settings);
   }
   if (!quiet) print(made.length ? `created:\n  ${made.join('\n  ')}\nnext: edit hq.config.json and .env, then run \`hq doctor\`` : 'already initialised; run `hq doctor`');

@@ -142,6 +142,7 @@ agent-hq/
 │   │   ├── dispatcher.mjs       the no-model loop
 │   │   ├── gates.mjs            reply / post rules
 │   │   ├── guard.mjs            the fence policy (pure, tested) + the Claude Code PreToolUse hook that applies it
+│   │   ├── commit-guard.mjs     hook: a session may not commit another session's uncommitted edits in a shared tree
 │   │   ├── judge.mjs            the outcome judge: a separate model call grades each finished session
 │   │   ├── effect.mjs           Effectiveness numbers: verdicts, waste by cause, did a change help, machine counts
 │   │   ├── health.mjs           agent health, the flow stages, what needs attention, the Shipped timeline

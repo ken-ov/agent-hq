@@ -64,6 +64,7 @@ tick()
 | Boundary | Control |
 |---|---|
 | Agent → files / shell | `src/core/guard.mjs` (PreToolUse hook, fails closed); writable globs, protected paths, deny patterns |
+| Session → git commit | `src/core/commit-guard.mjs` (Pre/PostToolUse + SessionEnd hook, fails open): records which session edited which file (Edit/Write, and a Bash before/after snapshot) and refuses a commit that takes another live session's uncommitted edits; `HQ_COMMIT_SHARED=ok` overrides once the staged content is only yours |
 | Agent → people | `hq reply` / `hq post` gates; STOP; allowed channels; known tags; confidence → draft |
 | Browser → board | loopback without proxy headers is trusted; anything else needs Basic auth; POST same-origin only |
 | Internet → board | Cloudflare Tunnel (no open port); optionally Cloudflare Access |
