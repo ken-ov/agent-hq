@@ -126,3 +126,15 @@ test('a refused credential holds every start and keeps the job; the trace and to
   // No `hq log` from the agent: the dispatcher's report uses the trace's last words, not raw stream JSON.
   assert.match(readFileSync(get("SELECT file FROM runs WHERE agent = 'nightly' ORDER BY ended DESC").file, 'utf8'), /did it/);
 });
+
+test('a runner session gets the Bash output cap unless the config or the caller sets one', async () => {
+  const { loadRunner, BASH_MAX_OUTPUT } = await import('../src/runners/index.mjs');
+  const seen = [];
+  const { RUNNERS } = await import('../src/runners/index.mjs');
+  RUNNERS.capture = { create: () => ({ start: (o) => { seen.push(o.env); return {}; } }) };
+  loadRunner({ runner: { type: 'capture' } }, {}).start({ env: {} });
+  loadRunner({ runner: { type: 'capture', bashMaxOutput: 5000 } }, {}).start({ env: {} });
+  assert.equal(seen[0].BASH_MAX_OUTPUT_LENGTH, String(BASH_MAX_OUTPUT));
+  assert.equal(seen[1].BASH_MAX_OUTPUT_LENGTH, '5000');
+  delete RUNNERS.capture;
+});

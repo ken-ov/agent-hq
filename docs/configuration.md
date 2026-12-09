@@ -38,6 +38,7 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
     "type": "claude-code",                 // or "command"
     "model": "sonnet",                     // default model; an agent may set its own
     "maxSessions": 2,                      // sessions at once, all agents together
+    "bashMaxOutput": 12000,                // a session's Bash output is cut here: every output is re-read on later turns
     "timeoutMin": 60,                      // a session is killed after this
     "args": ["--permission-mode", "acceptEdits"],   // extra CLI flags (claude-code)
     "command": ["codex", "exec", "-"],     // (command runner) argv; prompt on stdin; {agent} {model} replaced

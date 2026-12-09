@@ -16,6 +16,7 @@ export const RUNNERS = Object.fromEntries([claudeCode, command].map((r) => [r.id
 /** Credentials a runner may need from .env; passed to the session, never to the store or the board. */
 export const RUNNER_SECRETS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
 
+export const BASH_MAX_OUTPUT = 12000;
 export function loadRunner(cfg, env = {}) {
   const spec = RUNNERS[cfg.runner.type];
   if (!spec) throw new Error(`runner.type "${cfg.runner.type}" is unknown (have: ${Object.keys(RUNNERS).join(', ')})`);
@@ -23,7 +24,9 @@ export function loadRunner(cfg, env = {}) {
   const runner = spec.create(cfg.runner);
   return {
     ...spec, ...runner,
-    start: (opts) => runner.start({ ...opts, env: { ...secrets, ...opts.env } }),
+    // Every tool result is re-read on every later turn; a long Bash output is cut at runner.bashMaxOutput chars (Claude Code's
+    // BASH_MAX_OUTPUT_LENGTH, default here 12000) so one log dump does not raise the cost of the rest of the session.
+    start: (opts) => runner.start({ ...opts, env: { BASH_MAX_OUTPUT_LENGTH: String(cfg.runner.bashMaxOutput ?? BASH_MAX_OUTPUT), ...secrets, ...opts.env } }),
     ask: runner.ask ? (opts) => runner.ask({ ...opts, env: { ...secrets, ...opts.env } }) : null,
   };
 }
