@@ -11,6 +11,8 @@
 //     sends it, whoever drafted it (an agent or the owner's own session)
 //   - the release train's only post is its announcement: top-level, key release:<train date>, on the working day before the train;
 //     a thread reply, another key or another day is refused (FN 2026-12-09). The owner's send skips the day, not the rest.
+//   - every post to a channel in reply.approvalChannels (a stakeholder's channel) waits in the outbox the same way: the owner sends
+//     it from the board (FN 2026-12-09); a stakeholder (cfg.stakeholders) may be tagged there
 import { all, get, run, upsert } from './store.mjs';
 import { randomBytes } from 'node:crypto';
 import { item, setStatus } from './inbox.mjs';
@@ -23,7 +25,7 @@ export class GateError extends Error {
 }
 
 function checkTags(cfg, source, text) {
-  const known = new Set([cfg.owner, ...Object.values(cfg.team)].map((p) => p.ids?.[source]).filter(Boolean));
+  const known = new Set([cfg.owner, ...Object.values(cfg.team), ...(cfg.stakeholders ?? [])].map((p) => p.ids?.[source]).filter(Boolean));
   const unknown = [...text.matchAll(/<@([^>|]+)>/g)].map((m) => m[1]).filter((id) => !known.has(id));
   if (unknown.length) throw new GateError(`unknown tag(s) ${unknown.join(', ')}: tag only people in hq.config.json (hq who <name>)`);
 }
@@ -80,10 +82,12 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
     const why = releaseRefusal({ train, thread, key, today: process.env.HQ_TODAY || new Date().toLocaleDateString('en-CA'), approved });
     if (why) throw new GateError(why, 'release-only');
   }
+  // Release schedule and approval channels: the post waits in the outbox for the owner's send.
+  const forOwner = release || (cfg.reply.approvalChannels ?? []).includes(channel);
   const needsReview = Boolean(thread) || /^(?:remind|reminder|cutoff|doneaudit|deploy):/.test(key ?? '');
   // An alert verdict in an alert channel answers a bot post, not a teammate: the review hold never covers it (FN 2026-12-09).
   const alertReply = Boolean(thread) && (cfg.reply.alertChannels ?? []).includes(channel);
-  if (process.env.HQ_AGENT && needsReview && !release && !alertReply && existsSync(ws('state', 'slack-review-required'))) {
+  if (process.env.HQ_AGENT && needsReview && !forOwner && !alertReply && existsSync(ws('state', 'slack-review-required'))) {
     throw new GateError('automatic replies, reminders and release posts are draft-only pending review', 'review');
   }
   const chat = capable(adapters, 'post', source);
@@ -98,9 +102,9 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
   }
   const dayKey = key && `${new Date().toISOString().slice(0, 10)}:${key}`;
   if (dayKey && get('SELECT 1 FROM sent WHERE key = ?', dayKey)) throw new GateError(`already sent today: ${key}`, 'duplicate');
-  if (dryRun) return { sent: false, dryRun: true, ...(release && !approved ? { wouldQueue: true } : {}) };
-  if (release && !approved) {
-    // The owner sends the release schedule: it waits in the outbox (board "Needs you", `hq outbox`); the same text is not queued twice.
+  if (dryRun) return { sent: false, dryRun: true, ...(forOwner && !approved ? { wouldQueue: true } : {}) };
+  if (forOwner && !approved) {
+    // The owner sends the release schedule and approval-channel posts: they wait in the outbox (board "Needs you", `hq outbox`); the same text is not queued twice.
     const prior = get("SELECT id, status FROM outbox WHERE channel = ? AND COALESCE(thread, '') = ? AND text = ? AND status IN ('pending', 'sent') ORDER BY at DESC", channel, thread ?? '', text);
     if (prior?.status === 'sent') throw new GateError(`the same message went out already (outbox ${prior.id})`, 'duplicate');
     if (prior) return { sent: false, queued: true, id: prior.id };
@@ -113,7 +117,7 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
   return { sent: true, id: out.id };
 }
 
-/** The owner's outbox: release-schedule posts waiting to be sent. */
+/** The owner's outbox: release-schedule and approval-channel posts waiting to be sent. */
 export const outbox = () => all("SELECT * FROM outbox WHERE status IN ('pending', 'failed') ORDER BY at");
 
 /** Owner only: send a queued post (every gate runs again) or discard it. */

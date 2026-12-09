@@ -4,6 +4,7 @@
 // an item an agent acted on keeps its status.
 import { all, get, run, tx, upsert } from './store.mjs';
 import { isOwner, isTeammate } from './config.mjs';
+import { items as stakeholderItems } from './stakeholders.mjs';
 
 const DAY = 864e5;
 const CLOSERS = /^(ok(ay)?|thanks?|thank you|thx|done|got it|noted|great|cool|nice|lgtm|👍|🙏|✅)[.!\s]*$/i;
@@ -87,6 +88,8 @@ export function commentVerdict(c, ctx) {
 
 /** Each rule returns rows { ref, role, kind, source, who, summary, link, reason, at, unsure? }. */
 export const RULES = {
+  /** A stakeholder's watched issue with no owner, or untouched too long (src/core/stakeholders.mjs). */
+  stakeholder(cfg) { return stakeholderItems(cfg); },
   /**
    * A chat message that tags the owner, or continues a thread the owner wrote in, with no real answer from the owner after it.
    * The rule decides only what it is sure of (replyVerdict); a guess is an `unsure` item the answered judge reads.
