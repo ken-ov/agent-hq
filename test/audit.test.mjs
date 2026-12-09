@@ -1,0 +1,97 @@
+import { HOME } from './helpers.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { census, verdicts, open, start, close, stateOf, due, localDay } from '../src/core/audit.mjs';
+import { loadConfig, validate } from '../src/core/config.mjs';
+import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
+import { upsert, run } from '../src/core/store.mjs';
+
+const now = Date.parse('2026-03-04T08:00:00Z');
+const d = (n) => now - n * 864e5;
+const agents = [{ id: 'triage', kind: 'builder', reviewedBy: 'supervisor' }, { id: 'supervisor', kind: 'reviewer' }, { id: 'manager', kind: 'manager', enabled: false }, { id: 'auditor', kind: 'reviewer' }];
+
+test('the census has a row for every agent, the reviewers, the manager and the auditor itself included', () => {
+  const rows = census({ agents, nowMs: now, redo: [{ id: 'R-3', to: 'triage', what: 'x' }],
+    runs: [{ agent: 'triage', result: 'failed', ended: new Date(d(1)).toISOString() }, { agent: 'triage', result: 'done', ended: new Date(d(0.5)).toISOString(), file: 'runs/triage/a.md' }, { agent: 'triage', result: 'done', ended: new Date(d(30)).toISOString() }] });
+  for (const a of agents) assert.ok(rows.some((r) => r.id === `AGENT:${a.id}`), a.id);
+  const f = rows.find((r) => r.id === 'AGENT:triage').facts;
+  assert.match(f, /1 done, 0 partial, 0 idle, 1 failed/);
+  assert.match(f, /last real run 12 h ago \(runs\/triage\/a\.md\); 1 open redo item\(s\) \(R-3\); builder, checked by supervisor/);
+  assert.match(rows.find((r) => r.id === 'AGENT:manager').facts, /off in the config/);
+});
+
+test('an open task is marked when it has no task file, no line for 7 days, a stale stuck line, or is done here and open in the tracker; the others are listed in the cover row', () => {
+  const task = (key, o = {}) => ({ key, stage: 'todo', stuck: '', done: [], mtime: d(1), ...o });
+  const rows = census({ nowMs: now, issues: ['K-1', 'K-2', 'K-3', 'K-4', 'K-5'].map((key) => ({ key, title: key, state: 'Todo' })),
+    tasks: [task('K-2', { mtime: d(9) }), task('K-3', { mtime: d(12), stuck: 'waits for the vendor' }), task('K-4', { stage: 'done' }), task('K-5')] });
+  const f = (id) => rows.find((r) => r.id === id)?.facts ?? '';
+  assert.match(f('WORK:K-1'), /no task file/);
+  assert.match(f('WORK:K-2'), /no session has written a line about it for 9 d/);
+  assert.match(f('WORK:K-3'), /stuck, last written 12 d ago/);
+  assert.match(f('WORK:K-4'), /says done and the tracker still has it open/);
+  assert.equal(rows.some((r) => r.id === 'WORK:K-5'), false);
+  assert.match(f('COVER:work'), /5 open issue\(s\) read, 4 marked above, 1 with no mark: K-5 Todo/);
+});
+
+test('open redo items, long-owed jobs, each finding and a full disk are rows; a fresh job and a roomy disk are not', () => {
+  const rows = census({ nowMs: now, diskFreeGb: 0.3, redo: [{ id: 'R-1', to: 'triage', what: 'again' }],
+    queued: [{ id: 7, agent: 'triage', reason: 'cadence', created: new Date(now - 8 * 36e5).toISOString() }, { id: 8, agent: 'triage', reason: 'x', created: new Date(now - 36e5).toISOString() }],
+    findings: [{ kind: 'failing', text: 'triage failed 3 in a row' }, { kind: 'starved', text: 'a job waits' }] });
+  const ids = rows.map((r) => r.id);
+  for (const id of ['REDO:R-1', 'QUEUE:7', 'BOARD:failing:1', 'BOARD:starved:2', 'HOST:disk']) assert.ok(ids.includes(id), id);
+  assert.equal(ids.includes('QUEUE:8'), false);
+  assert.equal(census({ nowMs: now, diskFreeGb: 40 }).some((r) => r.kind === 'HOST'), false);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('the audit stays open for a row with no verdict, a ? line, thin evidence or a miss nothing carries', () => {
+  const rows = [{ id: 'AGENT:triage' }, { id: 'WORK:K-1' }, { id: 'HOST:disk' }];
+  const left = (l2, l3) => open(rows, verdicts(`- AGENT:triage | ok | read runs/triage/a.md, PR 12 is merged as it says | \n${l2}\n${l3}\n`)).map((x) => x.id).join();
+  assert.equal(left('- WORK:K-1 | ? | | ', ''), 'WORK:K-1,HOST:disk');
+  assert.equal(left('- WORK:K-1 | ok | fine | ', '- HOST:disk | miss | df shows 0.3 GB free, the floor is 10 | someone should look'), 'WORK:K-1,HOST:disk');
+  assert.equal(left('- WORK:K-1 | miss | never picked in 9 days, the file is a stub | R-4 to triage', '- HOST:disk | miss | df shows 0.3 GB free, the floor is 10 | owner: delete the old dumps?'), '');
+  assert.equal(left('- WORK:K-1 | stale | closed in the tracker this morning | ', '- HOST:disk | ok | df shows 40 GB free now, checked 15:00 | '), '');
+});
+
+test('census, close and the log gate work end to end on a home: the audit is due until every row is ruled on', () => {
+  init();
+  const cfg = loadConfig();
+  upsert('issues', { source: 'demo', key: 'K-9', title: 'never picked', state: 'Todo', state_type: 'unstarted', assignee: 'u-owner' }, 'source, key');
+  upsert('issues', { source: 'demo', key: 'K-8', title: 'a duplicate', state: 'Duplicate', state_type: 'duplicate', assignee: 'u-owner' }, 'source, key');
+  logRun({ agent: 'triage', result: 'done', summary: 's', body: 'b' });
+  redoAdd('triage', 'answer the ask again');
+  const day = localDay();
+  const r = start(cfg, { findings: [{ kind: 'failing', text: 'x' }] });
+  assert.ok(r.rows.some((x) => x.id === 'WORK:K-9') && !r.rows.some((x) => x.id === 'WORK:K-8'), JSON.stringify(r.rows.map((x) => x.id)));
+  assert.ok(['AGENT:triage', 'AGENT:supervisor', 'COVER:work', 'BOARD:failing:1'].every((id) => r.rows.some((x) => x.id === id)));
+  assert.ok(r.rows.some((x) => x.kind === 'REDO'));
+  assert.equal(close().closed, false);
+  assert.equal(stateOf(day).closed, null);
+  const hq = (...a) => spawnSync(process.execPath, ['--no-warnings', join(import.meta.dirname, '../bin/hq.mjs'), ...a], { encoding: 'utf8', env: { ...process.env, HQ_HOME: HOME } });
+  const refused = hq('log', '--agent', 'auditor', '--result', 'done');
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /the audit is not closed/);
+  const sheet = join(HOME, 'workspace/audits', `${day}.md`);
+  writeFileSync(sheet, readFileSync(sheet, 'utf8').replace(/^- (\S+) \| \? \| \| $/gm, '- $1 | ok | read the source today and it is where it should be | '));
+  start(cfg, { findings: [{ kind: 'failing', text: 'x' }] }); // a second census keeps the verdicts already written
+  const c = close();
+  assert.equal(c.closed, true, JSON.stringify(c.left));
+  assert.equal(c.counts.ok, c.counts.rows);
+  assert.ok(stateOf(day).closed);
+  if (new Date().getDay() >= 1 && new Date().getDay() <= 5) assert.equal(due(), false);
+  assert.equal(due(new Date('2026-03-07T10:00:00')), false); // a Saturday
+});
+
+test('every agent in the example and the demo config is valid and has its procedure', () => {
+  for (const file of ['hq.config.example.json', 'hq.config.demo.json']) {
+    const raw = JSON.parse(readFileSync(join(import.meta.dirname, '../config', file), 'utf8'));
+    const ids = raw.agents.map((a) => a.id);
+    assert.ok(ids.includes('auditor'), file);
+    assert.equal(raw.agents.some((a) => a.reviewedBy === 'auditor'), false); // it audits the agents; it is not a builder's reviewer
+    for (const id of ids) assert.doesNotThrow(() => readFileSync(join(import.meta.dirname, '../playbook/agents', `${id}.md`), 'utf8'), `${file}: ${id}`);
+  }
+  assert.deepEqual(validate(loadConfig()), []);
+});

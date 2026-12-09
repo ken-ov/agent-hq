@@ -1,6 +1,6 @@
-# oversight — how the supervisor and the manager judge
+# oversight — how the supervisor, the manager and the auditor judge
 
-Binding for `supervisor` and `manager`. The bar, the flags and `hq status` are your input. The verdict is your own reasoning about
+Binding for `supervisor`, `manager` and `auditor`. The bar, the flags and `hq status` are your input. The verdict is your own reasoning about
 the outcome: a run can follow every rule and still leave the work undone. That is a miss, and you say what was left undone. Both
 agents run at a higher effort (`"effort"` in the config) so they can think as carefully as the problem needs.
 

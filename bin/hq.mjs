@@ -50,6 +50,7 @@ Effectiveness (a separate model judges each finished session on its outcome)
   hq answered [--dry]             a small model reads the conversations behind open and unsure asks; closes what no longer waits on you
   hq effect [--days 7] [--json]   moved share, tokens per moved session, by agent, where the waste goes, what to fix
   hq evolve [--check] [--tried "<fix>"] [--json]   the self-improvement queue: reverts due, open fixes, measured changes
+  hq audit census | close | status | due   the auditor's rows for today (no model), and the gate that closes only when each has a verdict
                                   (--check exits 0 only when there is work: the evolve agent's gate)
 `;
 
@@ -291,6 +292,8 @@ const commands = {
   async log() {
     const { logRun } = await import('../src/core/workspace.mjs');
     const agent = f.agent ?? process.env.HQ_AGENT ?? die('hq log needs --agent');
+    // The auditor's run is done only when its audit closed: every census row has a verdict (src/core/audit.mjs).
+    if (agent === 'auditor' && f.result === 'done' && !(await import('../src/core/audit.mjs')).stateOf().closed) die('hq log: the audit is not closed. `hq audit close` lists the rows with no verdict; rule on them, or log --result partial and name the rows you could not judge');
     print(logRun({ agent, result: f.result ?? die('hq log needs --result'), summary: f.summary ?? '', body: f.stdin ? await stdin() : '' }));
   },
   async lesson() { const { lesson } = await import('../src/core/workspace.mjs'); lesson(f._.join(' ') || die('usage: hq lesson "<text>"'), process.env.HQ_AGENT ?? 'owner'); print('lesson recorded'); },
@@ -319,6 +322,24 @@ const commands = {
     const { effect, effectText } = await import('../src/core/effect.mjs');
     const e = effect(loadConfig(), { days: Number(f.days ?? 7) });
     print(f.json ? JSON.stringify(e) : effectText(e));
+  },
+  async audit() {
+    const au = await import('../src/core/audit.mjs');
+    const sub = f._[0];
+    if (sub === 'due') process.exit(au.due() ? 0 : 1);
+    if (sub === 'census') {
+      const { attention } = await import('../src/core/health.mjs');
+      const cfg = loadConfig();
+      const r = au.start(cfg, { findings: attention(cfg) });
+      return print([`AUDIT ${r.day}: ${r.rows.length} row(s), sheet ${r.sheet}`, ...r.rows.map((x) => `${x.id} — ${x.facts}`)].join('\n'));
+    }
+    if (sub === 'close') {
+      const r = au.close();
+      if (!r.closed) die([`audit: ${r.left.length} row(s) keep the audit open:`, ...r.left.map((l) => `  ${l.id}: ${l.why}`)].join('\n'));
+      return print(`audit closed: ${r.counts.rows} row(s), ${r.counts.ok} ok, ${r.counts.miss} miss, ${r.counts.stale} stale`);
+    }
+    if (sub === 'status') { const st = au.stateOf(); return print(st.closed ? `closed ${st.closed}` : st.rows.length ? 'open' : 'none'); }
+    die('usage: hq audit census | close | status | due');
   },
   async evolve() {
     const ev = await import('../src/core/evolve.mjs');

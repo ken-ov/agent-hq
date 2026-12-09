@@ -66,13 +66,14 @@ Use the smallest scopes that work: the agents act with these tokens.
 
 ## 5. Choose the agents
 
-The example config ships eight agents; `scout`, `manager`, `code-reviewer` and `release-train` start disabled.
+The example config ships nine agents; `auditor`, `scout`, `manager`, `code-reviewer` and `release-train` start disabled.
 
 | Agent | Kind | Runs when | Does |
 |---|---|---|---|
 | `triage` | builder | a new inbox item for `pm` / `ta` / `devops` | answers asks (through the gate), turns bugs into tasks, routes alerts |
 | `developer` | builder | every 120 min, if its gate finds tasks | works open tasks, with evidence |
 | `supervisor` | reviewer | builders have new runs; 12:30, 20:30 | grades runs, sends misses back, writes lessons |
+| `auditor` | reviewer | from 13:00 on working days, until the day's audit is closed | rules on every row of `hq audit census` (each agent, marked tasks, redo items, owed jobs, findings, the disk); the audit cannot close with a row unjudged (off by default) |
 | `scout` | builder | 14:00 | reads outside sources, writes proposals only |
 | `manager` | manager | every 240 min | re-routes stuck work |
 | `code-reviewer` | builder | hourly, when a PR waits for its review | checks the task's expectations, then a reverse review (off by default) |
