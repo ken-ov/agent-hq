@@ -81,7 +81,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
   ],
   "reply": {
     "minConfidence": 0.85,                 // below: hq reply keeps a draft for the owner
-    "allowedChannels": ["#team"]           // the only channels hq reply / hq post may write to
+    "allowedChannels": ["#team"],          // the only channels hq reply / hq post may write to
+    "alertChannels": []                    // alert channels: an agent's thread verdict there is never held by slack-review-required
   },
   "guard": {
     "writable": ["workspace/**"],          // every agent may write here

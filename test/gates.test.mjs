@@ -62,10 +62,14 @@ test('while slack-review-required is set, an agent thread reply or reminder is r
   try {
     await assert.rejects(post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'done' }), (e) => e.code === 'review');
     await assert.rejects(post(cfg, [chat], { channel: '#team', key: 'remind:T-1', text: 'ping' }), (e) => e.code === 'review');
+    cfg.reply.alertChannels = ['#team'];
+    const a = await post(cfg, [chat], { channel: '#team', thread: 'alert1', text: 'No task: recovered.' });
+    assert.equal(a.sent, true, 'an alert verdict is not held');
+    delete cfg.reply.alertChannels;
     delete process.env.HQ_AGENT;
     const r = await post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'owner reply' });
     assert.equal(r.sent, true);
-    assert.equal(sent.length, before + 1);
+    assert.equal(sent.length, before + 2);
   } finally {
     delete process.env.HQ_AGENT;
     rmSync(flag, { force: true });

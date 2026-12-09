@@ -3,7 +3,8 @@
 //   - reply: confidence below reply.minConfidence, or a channel outside reply.allowedChannels -> kept as a draft for the owner
 //   - post: the channel must be in reply.allowedChannels; a --key already sent today is refused (no duplicate reminders)
 //   - every tag in the text must be a known person (config team or owner)
-//   - workspace/state/slack-review-required exists -> an agent's thread reply or keyed reminder is refused; the owner's own posts go through
+//   - workspace/state/slack-review-required exists -> an agent's thread reply or keyed reminder is refused (a thread reply in
+//     reply.alertChannels excepted); the owner's own posts go through
 //   - a release-schedule post (key release:… or a train) is queued in the outbox, never sent: only the owner's `hq outbox send <id>`
 //     sends it, whoever drafted it (an agent or the owner's own session)
 import { all, get, run, upsert } from './store.mjs';
@@ -56,7 +57,9 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
   if (!channelAllowed(cfg, channel)) throw new GateError(`channel ${channel} is not in reply.allowedChannels`);
   const release = Boolean(train) || /^release:/.test(key ?? '');
   const needsReview = Boolean(thread) || /^(?:remind|reminder|cutoff|doneaudit|deploy):/.test(key ?? '');
-  if (process.env.HQ_AGENT && needsReview && !release && existsSync(ws('state', 'slack-review-required'))) {
+  // An alert verdict in an alert channel answers a bot post, not a teammate: the review hold never covers it (FN 2026-12-09).
+  const alertReply = Boolean(thread) && (cfg.reply.alertChannels ?? []).includes(channel);
+  if (process.env.HQ_AGENT && needsReview && !release && !alertReply && existsSync(ws('state', 'slack-review-required'))) {
     throw new GateError('automatic replies, reminders and release posts are draft-only pending review', 'review');
   }
   const chat = capable(adapters, 'post', source);
