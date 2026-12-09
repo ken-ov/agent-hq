@@ -1,10 +1,12 @@
 // Every test file runs in its own process (node --test): give it a fresh home before any module reads the env.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export const HOME = mkdtempSync(join(tmpdir(), 'agent-hq-test-'));
 process.env.HQ_HOME = HOME;
+// The home goes when the test process does: 433 of them were left in the temp folder of a machine whose disk was full.
+process.on('exit', () => rmSync(HOME, { recursive: true, force: true }));
 delete process.env.HQ_WEB_PASSWORD;
 
 export const CONFIG = {
