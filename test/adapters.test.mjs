@@ -34,6 +34,8 @@ test('every runner has an id and create()', () => {
   const weekly = RUNNERS['claude-code'].limitReset("You've hit your weekly limit · resets 9am (Asia/Saigon)");
   assert.ok(weekly instanceof Date && weekly > new Date() && weekly.getHours() === 9);
   assert.equal(RUNNERS['claude-code'].limitReset('all good'), null);
+  const dated = RUNNERS['claude-code'].limitReset("You've hit your weekly limit · resets Dec 9 at 9am (Asia/Saigon)");
+  assert.ok(dated.getMonth() === 11 && dated.getDate() === 9 && dated.getHours() === 9, 'the dated reset is that day, not one hour from now');
 });
 
 test('slack: messages, threads and mentions are normalized (mocked API)', async () => {

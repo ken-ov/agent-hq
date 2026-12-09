@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { defineRunner, spawnWithPrompt, runOnce } from './base.mjs';
 import { claudeStreamTrace } from './trace.mjs';
 
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
 const GUARD = resolve(dirname(fileURLToPath(import.meta.url)), '../core/guard.mjs');
 /** The guard hook is passed on every start, so it applies whatever folder the agent works in. */
 export const GUARD_SETTINGS = JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `"${process.execPath}" "${GUARD}"` }] }] } });
@@ -42,11 +44,14 @@ export default defineRunner({
   /** "Claude usage limit reached. Your limit will reset at 5pm" and similar: wait an hour, or until the stated hour. */
   limitReset(output) {
     if (!/(usage|weekly|daily|session|hourly|5-hour|rate) limit|limit reached|hit your [\w -]*limit/i.test(output)) return null;
-    const m = output.match(/reset[s]? (?:at )?(\d{1,2})(?::(\d\d))?\s*(am|pm)/i);
-    const at = new Date();
+    // "resets 9am", "resets 4:40pm", "resets Dec 9 at 9am" (the dated form, 2026-12-07, was read as "in one hour" before).
+    const m = output.match(/reset[s]?\s+(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+)?(?:at\s+)?(\d{1,2})(?::(\d\d))?\s*(am|pm)/i);
+    const now = new Date();
+    const at = new Date(now);
     if (m) {
-      at.setHours((Number(m[1]) % 12) + (/pm/i.test(m[3]) ? 12 : 0), Number(m[2] ?? 0), 0, 0);
-      if (at < new Date()) at.setDate(at.getDate() + 1);
+      at.setHours((Number(m[3]) % 12) + (/pm/i.test(m[5]) ? 12 : 0), Number(m[4] ?? 0), 0, 0);
+      const month = m[1] ? MONTHS.indexOf(m[1].toLowerCase()) : -1;
+      if (month >= 0) { at.setMonth(month, Number(m[2])); if (at < now) at.setFullYear(at.getFullYear() + 1); } else if (at < now) at.setDate(at.getDate() + 1);
       return at;
     }
     return new Date(Date.now() + 36e5);
