@@ -11,6 +11,7 @@ import { openItems, setStatus } from '../core/inbox.mjs';
 import { status } from '../core/board.mjs';
 import { tasks, redoItems, stopped, ws } from '../core/workspace.mjs';
 import { all, kv } from '../core/store.mjs';
+import { outbox } from '../core/gates.mjs';
 import { agentsHealth, attention, pipeline, shipped, recentRuns, STAGES } from '../core/health.mjs';
 import { effect } from '../core/effect.mjs';
 import { list as sessionList, detail as sessionDetail } from '../core/sessions.mjs';
@@ -70,6 +71,9 @@ export function snapshot(cfg) {
     effect: effectCached(cfg),
     sessions: sessionList(),
     judge: { last: kv('judge:last') },
+    // What stops every start (with status.limitUntil), for a bar on every view; and the posts only the owner sends.
+    auth: (() => { try { return JSON.parse(kv('auth:error')); } catch { return null; } })(),
+    outbox: outbox(),
   };
 }
 

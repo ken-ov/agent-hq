@@ -31,6 +31,7 @@ code{font:12px var(--mono);background:var(--line-2);border-radius:5px;padding:1p
 b.at{font-weight:600;color:var(--blue)}
 .muted{color:var(--muted)}
 .stopbar{background:var(--red);color:#fff;padding:10px 20px;text-align:center;font-weight:600;font-size:13px}
+.holdbar{background:var(--gold-bg);color:var(--gold);border-bottom:1px solid color-mix(in srgb,var(--gold) 35%,var(--line));padding:9px 20px;text-align:center;font-weight:600;font-size:13px}
 /* header */
 .top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid var(--line)}
 .top-in{max-width:1480px;margin:0 auto;padding:14px clamp(16px,3vw,40px) 0;padding-top:max(14px,env(safe-area-inset-top))}
@@ -78,6 +79,7 @@ main{max-width:1480px;margin:0 auto;padding:28px clamp(16px,3vw,40px) 56px;displ
 .line{font-size:13px;color:var(--ink-2);margin-top:6px;overflow-wrap:anywhere;line-height:1.5}
 .line.pre{white-space:pre-wrap}
 .draft{grid-column:2/4;margin-top:4px;padding:8px 12px;background:var(--violet-bg);border-radius:8px;font-size:12.5px;color:var(--ink);overflow-wrap:anywhere}
+.draft.err{background:var(--red-bg);color:var(--red);font-weight:500}
 .draft b{color:var(--violet);font-weight:600;margin-right:6px}.draft .conf{font-size:11px;color:var(--muted)}
 .links{display:flex;gap:4px 14px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--muted)}
 .btn{font:500 12px var(--sans);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 11px;cursor:pointer;white-space:nowrap;transition:all .15s}
@@ -262,11 +264,17 @@ main{padding-top:20px;gap:18px}.ph{padding:14px 16px 10px}.pb{padding:2px 16px 8
 .mg.tool{font:11.5px var(--mono);color:var(--muted);background:none;padding:2px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mg.error{font:11.5px var(--mono);color:var(--red);background:var(--red-bg)}
 .mg time{display:block;font:11px var(--sans);color:var(--faint);margin-bottom:3px}
 .dfoot{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)}
+/* A short highlight on what just changed (a session ended, a hold began), so the eye catches it. No motion wanted: a still outline for the same moment. */
+.flash{animation:flash 2.4s ease-out 1}
+.flash-ok{--fc:var(--green);--fb:var(--green-bg)}.flash-warn{--fc:var(--gold);--fb:var(--gold-bg)}.flash-bad{--fc:var(--red);--fb:var(--red-bg)}
+@keyframes flash{0%,40%{background-color:var(--fb);box-shadow:inset 0 0 0 2px var(--fc)}100%{box-shadow:inset 0 0 0 2px transparent}}
+@media (prefers-reduced-motion:reduce){.flash{outline:2px solid var(--fc);outline-offset:-2px}}
 @media (max-width:760px){.sl{grid-template-columns:90px minmax(0,1fr);padding:12px 16px}.sl .hide-m{display:none}.sl.hd .hide-m{display:none}}
 </style>
 </head>
 <body>
 <div id="stop" class="stopbar" hidden>STOP is on: no agent starts until workspace/STOP is removed.</div>
+<div id="hold" class="holdbar" role="status" hidden></div>
 <header class="top"><div class="top-in">
   <div class="bar">
     <div class="brand">
@@ -281,13 +289,13 @@ main{padding-top:20px;gap:18px}.ph{padding:14px 16px 10px}.pb{padding:2px 16px 8
   </div>
   <nav class="nav" id="nav" aria-label="View">
     <button data-view="overview">Overview</button>
-    <button data-view="needs">Needs you <b id="n-needs">–</b></button>
+    <button data-view="needs" title="Draft replies to approve, posts waiting for your send, blocked tasks">Needs you <b id="n-needs">–</b></button>
     <button data-view="tasks">Open tasks <b id="n-tasks">–</b></button>
     <button data-view="shipped">Shipped <b id="n-shipped">–</b></button>
-    <button data-view="health">Agent health <b id="n-health">–</b></button>
-    <button data-view="sessions">Sessions <b id="n-sessions">–</b></button>
+    <button data-view="health" title="The number: failed runs in 24 h + items sent back for redo">Agent health <b id="n-health">–</b></button>
+    <button data-view="sessions" id="nav-sessions" title="The number: sessions running now">Sessions <b id="n-sessions">–</b></button>
     <button data-view="flow">Agents flow</button>
-    <button data-view="effect">Effectiveness <b id="n-effect">–</b></button>
+    <button data-view="effect" title="The number: share of judged sessions that moved real work">Effectiveness <b id="n-effect">–</b></button>
   </nav>
 </div></header>
 <div class="scrim" id="scrim"></div><aside class="drawer" id="drawer" aria-hidden="true" role="dialog" aria-label="Session"></aside>
@@ -325,11 +333,28 @@ const saveF = () => { try { localStorage.setItem(STORE, JSON.stringify({ view: F
 
 let S = null, q = '', gotAt = 0, changedAt = 0, lastBody = '', lastBeat = 0;
 const expanded = new Set(), showAll = new Set(), openDays = new Set([dkey(Date.now())]), gone = new Set();
+const failed = new Map(); // item id -> why the owner's last action on it was not saved (shown on the row until the next try)
+// What just changed between two snapshots: 's:<session>' / 'a:<agent>' / 'hold' / 'nav' -> ok | warn | bad, shown for a moment.
+const FL = new Map();
+const fl = (k) => (FL.has(k) ? ` flash flash-${FL.get(k)}` : '');
+const holdsOf = (s) => [s.status?.limitUntil && ms(s.status.limitUntil) > Date.now() && `Usage limit: no session starts until ${new Date(ms(s.status.limitUntil)).toLocaleString()}`,
+  s.auth && `The runner refused its credential (${s.auth.message}): no session starts. Fix .env, then run hq resume`].filter(Boolean);
+function noteChanges(prev, next) {
+  if (!prev) return; // the first snapshot is the state, not a change
+  const was = new Map((prev.sessions || []).map((x) => [x.id, x.status]));
+  const tone = { done: 'ok', stuck: 'warn', failed: 'bad', killed: 'bad' };
+  for (const x of next.sessions || []) {
+    if (!tone[x.status] || was.get(x.id) === x.status) continue;
+    FL.set(`s:${x.id}`, tone[x.status]); FL.set(`a:${x.routine}`, tone[x.status]); FL.set('nav', tone[x.status]);
+  }
+  if (holdsOf(next).length && !holdsOf(prev).length) FL.set('hold', 'warn');
+  if (FL.size) setTimeout(() => { FL.clear(); for (const el of document.querySelectorAll('.flash')) el.classList.remove('flash', 'flash-ok', 'flash-warn', 'flash-bad'); }, 2600);
+}
 
 // ---------- building blocks ----------
-function row({ id, key, link, title, line = '', label = '', labelCls = '', rail = 'line', right = '', more = '', extra = '' }) {
+function row({ id, key, link, title, line = '', label = '', labelCls = '', rail = 'line', right = '', more = '', extra = '', cls = '' }) {
   const k = key == null ? '<span class="k"></span>' : safeUrl(link) ? `<a class="k" href="${esc(link)}" target="_blank" rel="noopener">${esc(key)}</a>` : `<span class="k">${esc(key)}</span>`;
-  return `<div class="row r-${rail}${expanded.has(id) ? ' open' : ''}" data-row="${esc(id)}">${k}<div class="tt">${txt(title)}</div><div class="rt">${right}</div>${line ? `<div class="ln">${label ? `<span class="lb ${labelCls}">${label}</span>` : ''}${rich(line)}</div>` : ''}${extra}<div class="more">${more}</div></div>`;
+  return `<div class="row r-${rail}${expanded.has(id) ? ' open' : ''}${cls}" data-row="${esc(id)}">${k}<div class="tt">${txt(title)}</div><div class="rt">${right}</div>${line ? `<div class="ln">${label ? `<span class="lb ${labelCls}">${label}</span>` : ''}${rich(line)}</div>` : ''}${extra}<div class="more">${more}</div></div>`;
 }
 function group(id, title, rows, limit = 4, head = '') {
   if (!rows.length) return '';
@@ -352,8 +377,9 @@ function needRow(i) {
   const tone = kindTone(i.kind);
   const busy = gone.has(String(i.id));
   return row({ id: `n:${i.id}`, key: `#${i.id}`, link: i.link, title: `${i.who ? `${i.who}: ` : ''}${first}`, line: rest || i.reason || '', rail: tone === 'line' ? 'gold' : tone,
-    right: `<span class="tag${tone === 'line' ? '' : ` t-${tone}`}">${esc(i.kind)}</span><span class="ago">${esc(ago(i.at))}</span><button class="btn act" data-act="done" data-id="${esc(i.id)}"${busy ? ' disabled' : ''}>Done</button><button class="btn ghost act" data-act="dismiss" data-id="${esc(i.id)}"${busy ? ' disabled' : ''}>Dismiss</button>`,
-    extra: i.draft ? `<div class="draft"><b>Draft reply</b><span class="conf">confidence ${esc(conf(i.confidence))}</span><div>${rich(i.draft)}</div></div>` : '',
+    right: `<span class="tag${tone === 'line' ? '' : ` t-${tone}`}">${esc(i.kind)}</span><span class="ago">${esc(ago(i.at))}</span><button class="btn act" data-act="done" data-id="${esc(i.id)}" title="Close the item: it is handled.${i.draft ? ' The draft is not sent.' : ''}"${busy ? ' disabled' : ''}>Mark done</button><button class="btn ghost act" data-act="dismiss" data-id="${esc(i.id)}" title="Close the item: nothing to do here"${busy ? ' disabled' : ''}>Dismiss</button>`,
+    cls: busy ? ' gone' : '',
+    extra: `${failed.has(String(i.id)) ? `<div class="draft err" role="alert">Not saved: ${esc(failed.get(String(i.id)))}. Nothing changed; try again.</div>` : ''}${i.draft ? `<div class="draft"><b>Draft reply, not sent</b><span class="conf">confidence ${esc(conf(i.confidence))}</span><div>${rich(i.draft)}</div></div>` : ''}`,
     more: `<div class="line pre">${rich(i.summary)}</div>${i.reason ? `<div class="line"><b>Reason:</b> ${esc(i.reason)}</div>` : ''}${i.note ? `<div class="line"><b>Note:</b> ${rich(i.note)}</div>` : ''}<div class="links">${safeUrl(i.link) ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Open in ${esc(i.source ?? 'source')}</a>` : ''}${i.channel ? `<span>${esc(i.channel)}</span>` : ''}<span>${esc(i.role ?? '')}</span><span>${esc(i.status)}</span><span>${i.at ? esc(new Date(ms(i.at)).toLocaleString()) : ''}</span></div>` });
 }
 const TASK_HEAD = '<div class="thead"><span>Key</span><span>Task</span><span>Stage</span><span>Owner</span><span>Stuck</span><span>Next</span><span>Age</span></div>';
@@ -368,6 +394,9 @@ function taskRow(t) {
     + cell('Stuck', t.stuck ? rich(t.stuck) : '', 'c-why') + cell('Next', t.next ? rich(t.next) : '')
     + cell('Age', a === 'now' ? 'today' : esc(a), 'c-age') + `<div class="more">${more}</div></div>`;
 }
+// A post only the owner sends (release schedule, a stakeholder channel): it waits in the outbox until `hq outbox send <id>`.
+const outboxRow = (o) => row({ id: `ob:${o.id}`, key: o.channel, title: String(o.text ?? '').split('\n')[0], line: `hq outbox send ${o.id}`, label: o.status === 'failed' ? 'Send failed, retry:' : 'To send:', labelCls: o.status === 'failed' ? 'x' : 'n', rail: 'violet',
+  right: `<span class="tag t-violet">your send</span><span>${esc(ago(o.at))}</span>`, more: `<div class="line pre">${rich(o.text)}</div>${o.status === 'failed' && o.out ? `<div class="line"><b>Last error:</b> ${esc(o.out)}</div>` : ''}<div class="links"><span>send: <code>hq outbox send ${esc(o.id)}</code></span><span>drop: <code>hq outbox discard ${esc(o.id)}</code></span></div>` });
 const redoRow = (r) => row({ id: `rd:${r.id}`, key: r.id, title: r.what, rail: 'gold', right: `<span class="tag t-gold">→ ${esc(r.to)}</span>`, more: `<div class="line">${rich(r.what)}</div><div class="links"><span>sent back to ${esc(r.to)}</span><span>${esc(r.status)}</span></div>` });
 
 // ---------- derived numbers ----------
@@ -377,7 +406,7 @@ function derive(s) {
   const since = Date.now() - F.days * 864e5;
   const shippedF = s.shipped.filter((e) => ms(e.at) >= since);
   const failed24 = (s.status.runs ?? []).filter((r) => r.result === 'failed' && Date.now() - ms(r.ended) < 864e5).length;
-  return { blocked, open, shippedF, failed24, need: s.needs.length + blocked.length, moving: open.filter((t) => t.stage !== 'todo').length };
+  return { blocked, open, shippedF, failed24, need: s.needs.length + blocked.length + (s.outbox ?? []).length, moving: open.filter((t) => t.stage !== 'todo').length };
 }
 
 // ---------- views ----------
@@ -412,7 +441,7 @@ const dayChips = () => `<span class="chips">${[1, 3, 7].map((n) => `<button clas
 function vOverview(s, d) {
   const needRows = s.needs.map(needRow);
   const agentRows = [...s.agentInbox.map(needRow), ...s.redo.map(redoRow)];
-  const body = group('ov-n', 'Inbox', needRows, 5) + group('ov-b', 'Blocked tasks', d.blocked.map(taskRow), 3) + group('ov-r', 'With the agents (not counted)', agentRows, 2);
+  const body = group('ov-n', 'Draft replies to approve', needRows, 5) + group('ov-o', 'Posts waiting for your send', (s.outbox ?? []).map(outboxRow), 3) + group('ov-b', 'Blocked tasks', d.blocked.map(taskRow), 3) + group('ov-r', 'With the agents (not counted)', agentRows, 2);
   return `<div class="top-row">${hero(s, d)}${pipeHtml(s.pipeline)}</div>
   <div class="cols">
     ${panel('Needs you', d.need, 'Tap a row for detail', body || empty('Nothing waits on you. The agents have it.'))}
@@ -425,10 +454,11 @@ function vNeeds(s, d) {
   const order = [...byKind.keys()].sort((a, b) => Object.keys(KIND).indexOf(a) - Object.keys(KIND).indexOf(b));
   const groups = order.map((k) => group(`nk:${k}`, KIND[k]?.[0] ?? k, byKind.get(k).map(needRow), 6)).join('');
   const agentGroups = group('na', 'Inbox to triage', s.agentInbox.map(needRow), 6) + group('nr', 'Sent back by the reviewer', s.redo.map(redoRow), 6);
-  return `<div class="section-title"><h2>Needs you</h2><p>Draft replies and blocked tasks that are waiting for ${esc(s.owner)}.</p></div>
+  return `<div class="section-title"><h2>Needs you</h2><p>Draft replies, posts only ${esc(s.owner)} sends, and blocked tasks.</p></div>
   <div class="cols">
-    ${panel('Inbox', s.needs.length, 'grouped by kind · newest first', groups || empty('Nothing in the inbox.'))}
+    ${panel('Draft replies', s.needs.length, 'grouped by kind · newest first', groups || empty('No draft waits for you.'))}
     <div class="stack">
+      ${(s.outbox ?? []).length ? panel('Posts waiting for your send', s.outbox.length, 'release schedule, stakeholder channels', group('no', 'Outbox', s.outbox.map(outboxRow), 6)) : ''}
       ${panel('Blocked tasks', d.blocked.length, 'stuck until someone decides', group('nb', 'Blocked', d.blocked.map(taskRow), 6, TASK_HEAD) || empty('No blocked task.'))}
       ${panel('With the agents', s.agentInbox.length + s.redo.length, '', agentGroups || empty('No items with the agents.'))}
     </div>
@@ -454,7 +484,7 @@ const SRC = {
 const srcHtml = (k) => `<div class="src">${SRC[k].map(([l, f]) => `<span>${esc(l)} <code>${esc(f)}</code></span>`).join('')}</div>`;
 function vHealth(s, d) {
   const st = s.status;
-  const cells = s.agents.map((a) => `<div class="hcell" title="${esc(`${a.id}: ${a.describe ?? ''} · ${a.schedule ?? ''}${a.last?.summary ? `\nlast: ${a.last.summary}` : ''}`)}"><span class="dt ${a.last ? res(a.last.result) : ''}"></span><div style="min-width:0"><div class="nm">${esc(a.id)}${a.state !== 'idle' ? `<span class="st ${esc(a.state)}">${esc(a.state)}</span>` : ''}</div><div class="wh">${a.last ? `${esc(a.last.result)} · ${esc(a.last.agoH)} h ago` : 'no run yet'}${a.failsInRow >= 2 ? ` · <b style="color:var(--red)">${a.failsInRow} failed in a row</b>` : ''}</div></div></div>`).join('');
+  const cells = s.agents.map((a) => `<div class="hcell${fl(`a:${a.id}`)}" title="${esc(`${a.id}: ${a.describe ?? ''} · ${a.schedule ?? ''}${a.last?.summary ? `\nlast: ${a.last.summary}` : ''}`)}"><span class="dt ${a.last ? res(a.last.result) : ''}"></span><div style="min-width:0"><div class="nm">${esc(a.id)}${a.state !== 'idle' ? `<span class="st ${esc(a.state)}">${esc(a.state)}</span>` : ''}</div><div class="wh">${a.last ? `${esc(a.last.result)} · ${esc(a.last.agoH)} h ago` : 'no run yet'}${a.failsInRow >= 2 ? ` · <b style="color:var(--red)">${a.failsInRow} failed in a row</b>` : ''}</div></div></div>`).join('');
   const strip = s.runs.strip.map((x) => `<i class="${res(x.result)}" title="${esc(`${hm(x.ended)} ${x.agent}: ${x.result}${x.summary ? ` — ${String(x.summary).slice(0, 160)}` : ''}`)}"></i>`).join('');
   const ok = s.runs.strip.filter((x) => x.result === 'done').length;
   const fails = s.runs.failures.map((x) => row({ id: `rf:${x.id}`, key: hm(x.ended), title: x.agent, line: x.summary, rail: 'red', right: '<span class="tag t-red">failed</span>', more: `<div class="line">${rich(x.summary)}</div><div class="links"><span>${esc(agoTxt(x.ended))}</span></div>` }));
@@ -489,7 +519,7 @@ function flowNode(a) {
   const j = a.job, l = a.last;
   const job = j ? `<div class="af-job"><code>#${esc(j.id)}</code> ${esc(j.reason)}<small>${esc(a.state)}${j.since ? ` ${esc(ago(j.since))}` : ''}</small></div>` : '';
   const last = l ? `<div class="af-lastr">last <b class="af-r-${esc(l.result)}">${esc(l.result)}</b> · ${a.done} done · ${esc(agoTxt(l.ended))}${a.failsInRow >= 2 ? ` · <b class="af-r-failed">${a.failsInRow} failed in a row</b>` : ''}</div>` : '<div class="af-lastr">no run yet</div>';
-  return `<div class="af-node k-${esc(a.kind)}${a.failsInRow >= 2 ? ' bad' : ''}${a.state === 'off' ? ' off' : ''}" title="${esc(`${a.id}: ${a.schedule ?? ''}`)}">
+  return `<div class="af-node k-${esc(a.kind)}${a.failsInRow >= 2 ? ' bad' : ''}${a.state === 'off' ? ' off' : ''}${fl(`a:${a.id}`)}" title="${esc(`${a.id}: ${a.schedule ?? ''}`)}">
     <div class="af-nh"><i class="af-dot ${esc(a.state)}" title="${esc(a.state)}"></i><b>${esc(a.id)}</b>${a.model ? `<span class="af-model">${esc(a.model)}</span>` : ''}</div>
     ${a.describe ? `<div class="af-role">${esc(a.describe)}</div>` : ''}${job}${last}
     ${a.reviewedBy ? `<div class="af-qa">reviewed by ${esc(a.reviewedBy)}</div>` : ''}</div>`;
@@ -588,16 +618,17 @@ function setCount(id, n, cls) { const el = $(id); el.textContent = n; el.parentE
 // ---------- sessions (hq.db): list page + drawer ----------
 const SF = (() => { try { return { sort: 'new', status: 'all', q: '', ...JSON.parse(localStorage.getItem('agent-hq-sessions') || '{}') }; } catch { return { sort: 'new', status: 'all', q: '' }; } })();
 const saveSF = () => { try { localStorage.setItem('agent-hq-sessions', JSON.stringify(SF)); } catch { /* private mode */ } };
-const ST_LABEL = { 'in-queue': 'In queue', pending: 'Pending', 'in-process': 'In process', done: 'Done', stuck: 'Stuck', failed: 'Failed', killed: 'Killed' };
+const ST_LABEL = { 'in-queue': 'In queue', pending: 'On hold', 'in-process': 'Running', done: 'Done', stuck: 'Partial', failed: 'Failed', killed: 'Stopped' };
+const ST_HINT = { 'in-queue': 'Waits for a free session slot or the agent\'s hours', pending: 'Waits for a usage limit or a credential hold to end', 'in-process': 'The session is running now', done: 'Ended and logged its run as done', stuck: 'Ended with part of the work left (its run says partial)', failed: 'Ended with an error, or its dispatcher died', killed: 'Stopped from outside: the time limit, a usage limit or a refused credential (its job is queued again)' };
 const ST_ORDER = ['in-process', 'stuck', 'failed', 'killed', 'pending', 'in-queue', 'done'];
-const stTag = (st) => `<span class="st st-${esc(st)}">${esc(ST_LABEL[st] || st)}</span>`;
+const stTag = (st) => `<span class="st st-${esc(st)}" title="${esc(ST_HINT[st] || '')}">${esc(ST_LABEL[st] || st)}</span>`;
 const sAt = (x) => Date.parse(x.started_at || x.created_at) || 0;
 const sDur = (x) => { if (!x.started_at) return ''; const m = Math.round(((x.ended_at ? Date.parse(x.ended_at) : Date.now()) - Date.parse(x.started_at)) / 6e4); return m < 1 ? '<1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 const sWhen = (x) => new Date(sAt(x)).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 // First meaningful line of the prompt for the list: the wrapper boilerplate is skipped, the task body or the trigger shows.
 const sTitle = (x) => (x.reason || x.prompt || '').split('\n').find((l) => l.trim()) || x.routine;
 const sessionsOf = (key) => (S?.sessions || []).filter((x) => x.tasks.includes(key));
-const sessChips = (key) => { const l = sessionsOf(key); return l.length ? `<div class="dsec" style="margin:10px 0 4px">Sessions · ${l.length}</div><div class="sess-chips">${l.slice(0, 6).map((x) => `<button class="sess-chip" data-sess="${esc(x.id)}">${stTag(x.status)}<b style="font-weight:550">${esc(x.routine)}</b><span>${esc(sTitle(x))}</span><em>${esc(ago(sAt(x)))}</em></button>`).join('')}${l.length > 6 ? `<span class="muted" style="font-size:12px">+${l.length - 6} more in Sessions</span>` : ''}</div>` : ''; };
+const sessChips = (key) => { const l = sessionsOf(key); return l.length ? `<div class="dsec" style="margin:10px 0 4px">Sessions · ${l.length}</div><div class="sess-chips">${l.slice(0, 6).map((x) => `<button class="sess-chip${fl(`s:${x.id}`)}" data-sess="${esc(x.id)}">${stTag(x.status)}<b style="font-weight:550">${esc(x.routine)}</b><span>${esc(sTitle(x))}</span><em>${esc(ago(sAt(x)))}</em></button>`).join('')}${l.length > 6 ? `<span class="muted" style="font-size:12px">+${l.length - 6} more in Sessions</span>` : ''}</div>` : ''; };
 const sessTag = (key) => { const l = sessionsOf(key); if (!l.length) return ''; const live = l.some((x) => x.status === 'in-process'); return ` <span class="tag ${live ? 't-blue' : ''}" title="${l.length} session${l.length === 1 ? '' : 's'}">${live ? '● ' : ''}${l.length} session${l.length === 1 ? '' : 's'}</span>`; };
 function sessRows() {
   let l = (S?.sessions || []).slice();
@@ -609,14 +640,14 @@ function sessRows() {
 }
 function sessBody() {
   const l = sessRows();
-  const rows = l.slice(0, 200).map((x) => `<div class="sl${DR === x.id ? ' cur' : ''}" data-sess="${esc(x.id)}" tabindex="0"><div>${stTag(x.status)}</div><div class="p"><b>${esc(sTitle(x))}</b><span>${esc(x.routine)}${x.summary ? ` · ${esc(x.summary)}` : ''}</span></div><div class="ks hide-m">${x.tasks.slice(0, 3).map((k) => `<span class="chipk">${esc(k)}</span>`).join('')}${x.tasks.length > 3 ? `<span class="chipk">+${x.tasks.length - 3}</span>` : ''}</div><div class="n hide-m">${esc(sWhen(x))}<br>${esc(sDur(x))}</div><div class="n hide-m" style="text-align:right">${x.messages ? `${x.messages} msg` : ''}</div></div>`).join('');
+  const rows = l.slice(0, 200).map((x) => `<div class="sl${DR === x.id ? ' cur' : ''}${fl(`s:${x.id}`)}" data-sess="${esc(x.id)}" tabindex="0"><div>${stTag(x.status)}</div><div class="p"><b>${esc(sTitle(x))}</b><span>${esc(x.routine)}${x.summary ? ` · ${esc(x.summary)}` : ''}</span></div><div class="ks hide-m">${x.tasks.slice(0, 3).map((k) => `<span class="chipk">${esc(k)}</span>`).join('')}${x.tasks.length > 3 ? `<span class="chipk">+${x.tasks.length - 3}</span>` : ''}</div><div class="n hide-m">${esc(sWhen(x))}<br>${esc(sDur(x))}</div><div class="n hide-m" style="text-align:right">${x.messages ? `${x.messages} msg` : ''}</div></div>`).join('');
   return `<div class="sl hd"><span>Status</span><span>Session</span><span class="hide-m">Tasks</span><span class="hide-m">Started</span><span class="hide-m" style="text-align:right">Log</span></div>${rows || '<div class="empty">No session matches.</div>'}${l.length > 200 ? `<div class="empty">Showing 200 of ${l.length}; narrow the search.</div>` : ''}`;
 }
 function vSessions(s) {
   const all = s.sessions || [], count = (st) => all.filter((x) => x.status === st).length;
   const opts = (arr, cur) => arr.map(([v, t]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${t}</option>`).join('');
   return `<section class="stack"><div class="section-title"><h2>Sessions</h2><p>Every agent session, from the moment its job is queued. Stored in hq.db; tap one for its prompt, status and conversation.</p></div>
-  <section class="panel"><div class="ph"><h3>All sessions <span class="count" id="sess-count">${sessRows().length} of ${all.length}</span></h3><span class="legend"><span>${count('in-process')} in process</span><span>${count('in-queue') + count('pending')} waiting</span><span>${count('stuck')} stuck</span><span>${count('failed') + count('killed')} failed</span></span></div>
+  <section class="panel"><div class="ph"><h3>All sessions <span class="count" id="sess-count">${sessRows().length} of ${all.length}</span></h3><span class="legend"><span>${count('in-process')} running</span><span>${count('in-queue') + count('pending')} waiting</span><span>${count('stuck')} partial</span><span>${count('failed') + count('killed')} failed or stopped</span></span></div>
   <div class="stbar"><input id="sess-q" type="search" placeholder="Search prompt, routine, task, status…" value="${esc(SF.q)}" autocomplete="off"><select id="sess-status" aria-label="Status"><option value="all">All statuses</option>${opts(ST_ORDER.map((x) => [x, `${ST_LABEL[x]} (${count(x)})`]), SF.status)}</select><select id="sess-sort" aria-label="Sort">${opts([['new', 'Newest first'], ['old', 'Oldest first'], ['status', 'Status'], ['routine', 'Routine'], ['msgs', 'Most messages']], SF.sort)}</select></div>
   <div id="sess-body">${sessBody()}</div></section></section>`;
 }
@@ -640,26 +671,31 @@ async function openSession(id) {
   DR = id; clearTimeout(drTimer);
   const el = $('#drawer'); el.classList.add('on'); el.setAttribute('aria-hidden', 'false'); $('#scrim').classList.add('on');
   document.querySelectorAll('.sl').forEach((r) => r.classList.toggle('cur', r.dataset.sess === id));
+  // Another session: its frame shows at once, not the previous session's text until the answer comes.
+  if (el.dataset.sid !== id) { el.dataset.sid = id; el.innerHTML = '<div class="dh"><div><h3>Loading the session…</h3></div><button class="icon-btn" data-close aria-label="Close">✕</button></div><div class="dbody"><div class="skeleton" style="margin-top:18px"></div><div class="skeleton" style="margin-top:14px"></div></div>'; }
   try {
     const r = await fetch(`/api/session/${encodeURIComponent(id)}`, { cache: 'no-store' });
     if (DR !== id) return;
-    if (!r.ok) { el.innerHTML = '<div class="dh"><h3>Session not found</h3><button class="icon-btn" data-close>✕</button></div>'; return; }
+    if (!r.ok) { el.innerHTML = `<div class="dh"><h3>${r.status === 404 ? 'Session not found' : `Could not load the session (${r.status})`}</h3><button class="icon-btn" data-close aria-label="Close">✕</button></div>`; return; }
     const d = await r.json(); const body = el.querySelector('.dbody'), top = body ? body.scrollTop : 0, atEnd = body && body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     el.innerHTML = drawerHtml(d);
     const nb = el.querySelector('.dbody'); if (nb) nb.scrollTop = body ? (atEnd && d.status === 'in-process' ? nb.scrollHeight : top) : 0;
     if (d.status === 'in-process' || d.status === 'in-queue' || d.status === 'pending') drTimer = setTimeout(() => DR === id && openSession(id), 10000);
-  } catch { /* the next open retries */ }
+  } catch { if (DR === id) { el.dataset.sid = ''; el.innerHTML = '<div class="dh"><h3>Could not reach the board. Tap the session again to retry.</h3><button class="icon-btn" data-close aria-label="Close">✕</button></div>'; } }
 }
 function closeDrawer() { DR = null; clearTimeout(drTimer); $('#drawer').classList.remove('on'); $('#drawer').setAttribute('aria-hidden', 'true'); $('#scrim').classList.remove('on'); document.querySelectorAll('.sl.cur').forEach((r) => r.classList.remove('cur')); }
 function render() {
   const s = S; if (!s) return;
   const d = derive(s);
   $('#stop').hidden = !s.stopped;
+  const holds = holdsOf(s), hold = $('#hold');
+  hold.hidden = !holds.length; hold.textContent = holds.join(' · '); hold.className = `holdbar${fl('hold')}`;
+  $('#nav-sessions').className = `${F.view === 'sessions' ? 'on' : ''}${fl('nav')}`;
   setCount('#n-needs', d.need, 'hot');
   setCount('#n-tasks', d.open.length);
   setCount('#n-shipped', d.shippedF.length);
   setCount('#n-health', d.failed24 + s.redo.length, d.failed24 ? 'bad' : 'hot');
-  $('#n-sessions').textContent = (s.sessions || []).length;
+  $('#n-sessions').textContent = (s.sessions || []).filter((x) => x.status === 'in-process').length;
   $('#n-effect').textContent = s.effect?.total?.sessions ? pct(s.effect.total.movedShare) : '–';
   for (const b of document.querySelectorAll('#nav [data-view]')) b.classList.toggle('on', b.dataset.view === F.view);
   const app = $('#app'); app.dataset.view = F.view;
@@ -682,7 +718,9 @@ const setLive = (cls, text) => { const live = $('#live'); live.className = `live
 function take(body, rebuilt) {
   gotAt = Date.now(); lastBeat = gotAt;
   if (body === lastBody) return;
+  const prev = S;
   lastBody = body; S = JSON.parse(body); changedAt = rebuilt ? ms(rebuilt) : Date.now();
+  noteChanges(prev, S);
   render();
 }
 async function reload() { try { const r = await fetch('/api/snapshot', { cache: 'no-store' }); if (r.ok) { take(await r.text()); setLive('on', 'Live'); } } catch { /* the watchdog retries */ } }
@@ -727,9 +765,10 @@ document.addEventListener('click', async (e) => {
     const id = act.dataset.id;
     const r = act.closest('.row');
     for (const b of r.querySelectorAll('button.act')) b.disabled = true;
-    gone.add(id); r.classList.add('gone');
+    gone.add(id); failed.delete(id); r.classList.add('gone');
     const res = await fetch(`/api/items/${encodeURIComponent(id)}/${act.dataset.act}`, { method: 'POST' }).catch(() => null);
-    if (!res || !res.ok) { gone.delete(id); r.classList.remove('gone'); for (const b of r.querySelectorAll('button.act')) b.disabled = false; act.textContent = 'Retry'; }
+    // Not saved: the row comes back as it was, with the reason on it (it stays through the next snapshots, until the next try).
+    if (!res || !res.ok) { const why = res ? (await res.json().catch(() => ({}))).error || `the board answered ${res.status}` : 'the board did not answer (offline, or the dispatcher stopped)'; gone.delete(id); failed.set(id, why); render(); }
     return;
   }
   const v = e.target.closest('#nav button[data-view]'); if (v) { if (v.dataset.view !== 'tasks') F.stage = null; go(v.dataset.view); return; }
