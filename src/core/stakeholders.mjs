@@ -46,8 +46,9 @@ const keyOf = (i) => (i.url ? `<${i.url}|${i.key}>` : i.key);
 
 /**
  * Pure: the thread reply sent when a watched issue newly becomes ready or live (FN 2026-12-09, owner-approved sample). It greets
- * the stakeholder and lists ALL their open watched issues with title and due date: Ready to test / In review (cfg.stakeholderLoop
- * .reviewStates) / In progress / Live (last 3 days), then thanks them. No length cap: an approval-channel post is read first.
+ * the stakeholder and lists ALL their open watched issues with title: Ready to test / In review (cfg.stakeholderLoop
+ * .reviewStates) / In progress / Live (last 3 days), then thanks them. Only In review /
+ * In progress lines carry the due date: a ready or live issue has met it. No length cap: an approval-channel post is read first.
  */
 export function threadReply(cfg, s, list, nowMs = Date.now()) {
   const open = list.filter((i) => !CLOSED.has(i.state_type));
@@ -59,17 +60,18 @@ export function threadReply(cfg, s, list, nowMs = Date.now()) {
     ['In progress', open.filter((i) => !stageOf(cfg, i) && !review.has(i.state)), (i) => ` — ${owner(i)}`],
     ['Live', open.filter((i) => stageOf(cfg, i) === 'live' && nowMs - Date.parse(i.updated_at) < 3 * 86400e3), () => ''],
   ].filter(([, rows]) => rows.length);
-  const lines = groups.flatMap(([title, rows, who]) => [`*${title}*`, ...rows.map((i) => `• ${keyOf(i)} ${short(i.title)}${who(i)}${stageOf(cfg, i) === 'live' ? '' : due(i)}`)]);
+  const lines = groups.flatMap(([title, rows, who]) => [`*${title}*`, ...rows.map((i) => `• ${keyOf(i)} ${short(i.title)}${who(i)}${stageOf(cfg, i) ? '' : due(i)}`)]);
   return [`Hi <@${s.ids[sourceOf(s)]}>, here's where your issues stand:`, ...lines, 'Let us know if anything looks off. Thanks!'].join('\n');
 }
 
 /**
  * Pure: the daily status post (null when nothing open is watched). It opens with a greeting and one sentence saying what it is,
- * links every key, and shows the tracker's due date only, never a release date (FN 2026-12-09).
+ * links every key, and shows the tracker's due date only on In review / In
+ * progress lines, never a release date (FN 2026-12-09).
  */
 export function dailyText(cfg, list, nowMs) {
   const open = list.filter((i) => !CLOSED.has(i.state_type));
-  const line = (i) => `• ${keyOf(i)} ${short(i.title)} — ${owner(i)}${dueOf(i) && stageOf(cfg, i) !== 'live' ? ` · ${dueOf(i)}` : ''}`;
+  const line = (i) => `• ${keyOf(i)} ${short(i.title)} — ${owner(i)}${dueOf(i) && !stageOf(cfg, i) ? ` · ${dueOf(i)}` : ''}`;
   const groups = [
     ['Ready to test', open.filter((i) => stageOf(cfg, i) === 'ready')],
     ['In review', open.filter((i) => !stageOf(cfg, i) && loopCfg(cfg).reviewStates.includes(i.state))],

@@ -30,13 +30,13 @@ test('setup', () => {
   sink.issue({ key: 'ABC-3', title: 'Signing flow for new owners', state: 'In Progress', stateType: 'started', assignee: null, updatedAt: minutesAgo(10) });
 });
 
-test('one reply per stakeholder: greets, lists every watched issue with title and due date by stage, and thanks', () => {
+test('one reply per stakeholder: greets, lists every watched issue with title by stage (due date only on in review / in progress), and thanks', () => {
   const p = S.plan(cfg, Date.parse('2026-12-09T05:00:00Z'));
   const replies = p.filter((m) => m.kind === 'reply');
   assert.equal(replies.length, 1);
   assert.equal(replies[0].thread, 'p1');
   assert.equal(replies[0].text, ["Hi <@u-pat>, here's where your issues stand:", '*Ready to test*',
-    '• <https://tracker.example/ABC-1|ABC-1> Banner opens the wrong page (due 2026-12-10)', '• ABC-2 Hunting lease layout',
+    '• <https://tracker.example/ABC-1|ABC-1> Banner opens the wrong page', '• ABC-2 Hunting lease layout',
     '*In progress*', '• ABC-3 Signing flow for new owners — no owner', 'Let us know if anything looks off. Thanks!'].join('\n'));
   assert.deepEqual(replies[0].marks, ['stakeholder:u-pat:ABC-1:ready', 'stakeholder:u-pat:ABC-2:ready']);
 });
@@ -50,7 +50,8 @@ test('the daily post is due once per working day from fromHour, never after unti
   assert.equal(S.dailyDue(cfg, s, null, Date.parse('2026-12-21T20:00:00Z')), false); // after until
   const text = S.dailyText(cfg, S.watchList(s), Date.parse('2026-12-09T20:00:00Z'));
   assert.match(text, /^Hello everyone, here is the status for 2026-12-09: .+\.\n/);
-  assert.match(text, /\*Ready to test\*\n• <https:\/\/tracker\.example\/ABC-1\|ABC-1> .* — Alice · due 2026-12-10$/m);
+  assert.match(text, /\*Ready to test\*\n• <https:\/\/tracker\.example\/ABC-1\|ABC-1> .* — Alice$/m);
+  assert.doesNotMatch(text, /due 2026-12-10/);
   assert.doesNotMatch(text, /Prod 2026-12-11/);
   assert.match(text, /\*In progress\*\n• ABC-3 .* — no owner/);
 });
