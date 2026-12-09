@@ -75,8 +75,22 @@ export function liveReport(cfg, now = Date.now()) {
   const messages = all('SELECT source, author, MAX(at) AS at FROM messages WHERE author IS NOT NULL AND at > ? GROUP BY source, author', since);
   const comments = all('SELECT source, author, MAX(at) AS at FROM comments WHERE author IS NOT NULL AND at > ? GROUP BY source, author', since);
   const issues = all("SELECT key, source, assignee, state, state_type, updated_at, labels FROM issues WHERE assignee IS NOT NULL AND state_type NOT IN ('completed', 'canceled', 'duplicate')");
+  return teamActivity({ people: cfg.team ?? {}, messages, comments, issues, notes: loadNotes(cfg), now, settings: cfg.teamActivity });
+}
+
+/** The task notes in config `teamActivity.notesDir`, parsed, by key. */
+export function loadNotes(cfg) {
   const notes = {};
   const dir = cfg.teamActivity?.notesDir;
   if (dir) try { for (const f of readdirSync(dir)) if (/\.md$/.test(f)) notes[f.slice(0, -3)] = parseNote(readFileSync(join(dir, f), 'utf8')); } catch { /* no notes yet */ }
-  return teamActivity({ people: cfg.team ?? {}, messages, comments, issues, notes, now, settings: cfg.teamActivity });
+  return notes;
+}
+
+/**
+ * Idle with no blocker: every started task idle over the silent limit with no blocker named, with its person and `kind`:
+ * `new` = no note was ever written for it, `expired` = its note is older than the issue's last update or `noteDays`. Pure.
+ * A sweep that writes notes once does not hold (notes age out as the issues move), so the dispatcher asks for them daily.
+ */
+export function idleNoBlocker(rows, notes = {}) {
+  return rows.flatMap((r) => r.stuck.map((key) => ({ key, person: r.person, kind: notes[key] ? 'expired' : 'new' })));
 }

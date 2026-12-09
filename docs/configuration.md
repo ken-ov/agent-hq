@@ -66,6 +66,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
       "reviewedBy": "supervisor",          // a different agent with kind "reviewer"; self-review is refused
       "reviewBatch": 5,                    // (a reviewer) start when this many builder runs wait ...
       "reviewHoldMin": 180,                // ... or when the oldest has waited this long: one session per batch
+      "teamNotes": { "fromHour": 9 },      // once per working day, while teammates' started tasks sit idle with no blocker named,
+                                           // start with reason "team-notes KEY,..." to refresh their notes (teamActivity.notesDir)
       "model": "haiku",                    // overrides runner.model
       "timeoutMin": 30,
       "cwd": "../my-repo",                 // folder the session starts in (relative to the install)

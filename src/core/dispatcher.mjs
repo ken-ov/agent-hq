@@ -19,6 +19,7 @@ import { judgeDue, judgePending } from './judge.mjs';
 import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
 import * as sess from './sessions.mjs';
+import { liveReport, idleNoBlocker } from './team-activity.mjs';
 // A write to the sessions table never stops an agent.
 const safe = (fn) => { try { return fn(); } catch { return undefined; } };
 
@@ -66,6 +67,13 @@ export function reasonFor(cfg, agent, d = new Date()) {
     }
   }
   const today = localDay(d);
+  // Team notes (opt-in `teamNotes: { fromHour }`): once per working day, while teammates' started tasks sit idle with no blocker
+  // named, this agent refreshes their task notes (config teamActivity.notesDir). The count is a store read, no model.
+  if (agent.teamNotes && kv(`team-notes:${agent.id}`) !== today && d.getHours() >= (agent.teamNotes.fromHour ?? 9)
+    && (cfg.teamActivity?.workDays ?? [1, 2, 3, 4, 5]).includes(d.getDay())) {
+    const keys = safe(() => idleNoBlocker(liveReport(cfg, d.getTime())).map((x) => x.key)) ?? [];
+    if (keys.length) return `team-notes ${keys.join(',')}`;
+  }
   for (const slot of agent.at ?? []) {
     if (hhmm(d) >= slot && !kv(`slot:${agent.id}:${today}:${slot}`)) return `slot ${slot}`;
   }
@@ -122,6 +130,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       if (!reason) continue;
       const slot = reason.match(/^slot (\S+)/)?.[1];
       if (slot) kv(`slot:${agent.id}:${localDay(d)}:${slot}`, 1);
+      if (reason.startsWith('team-notes ')) kv(`team-notes:${agent.id}`, localDay(d));
       if (reason.startsWith('cadence') && !gatePasses(agent, cwd)) {
         run("INSERT INTO jobs (agent, reason, status, created, ended) VALUES (?, ?, 'idle', ?, ?)", agent.id, `${reason}; gate: no work`, nowIso(), nowIso());
         continue;

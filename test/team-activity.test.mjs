@@ -76,3 +76,26 @@ test('team activity: a task note with blocker, owner and next, newer than the is
   const pn = parseNote('# C-1\nblocker: waits for QA\nowner: qa\nnext: verify\nupdated: 2026-12-04T08:00:00Z by someone\n');
   assert.deepEqual([pn.blocker, pn.owner, pn.next, pn.at], ['waits for QA', 'qa', 'verify', Date.parse('2026-12-04T08:00:00Z')]);
 });
+
+test('idle-no-blocker: every stuck key with its person, `new` when no note was ever written, `expired` when a stale note exists', async () => {
+  const { idleNoBlocker } = await import('../src/core/team-activity.mjs');
+  const got = idleNoBlocker([{ person: 'a', stuck: ['C-1', 'C-2'] }, { person: 'b', stuck: ['C-3'] }], { 'C-2': { blocker: 'x', owner: 'y', next: 'z', at: 0 } });
+  assert.deepEqual(got.map((x) => `${x.key}:${x.person}:${x.kind}`), ['C-1:a:new', 'C-2:a:expired', 'C-3:b:new']);
+});
+
+test('team notes: an agent with teamNotes gets ONE reason per working day from fromHour while started tasks sit idle with no blocker; none on a weekend or once marked', async () => {
+  const { reasonFor } = await import('../src/core/dispatcher.mjs');
+  const { kv } = await import('../src/core/store.mjs');
+  const s = sinkFor('demo');
+  const old = new Date(Date.now() - 30 * 864e5).toISOString();
+  s.issue({ key: 'TN-1', title: 'Idle', stateType: 'started', state: 'In Progress', assignee: 'u-alice', createdAt: old, updatedAt: old });
+  const cfg = loadConfig();
+  const agent = { id: 'notes', roles: [], teamNotes: { fromHour: 9 } };
+  const wed = (h) => new Date(2026, 11, 9, h); const sat = new Date(2026, 11, 12, 10);
+  assert.match(reasonFor(cfg, agent, wed(10)) ?? '', /^team-notes (.*,)?TN-1(,|$)/);
+  assert.equal(reasonFor(cfg, agent, wed(8)), null);
+  assert.equal(reasonFor(cfg, agent, sat), null);
+  assert.equal(reasonFor(cfg, { ...agent, teamNotes: undefined }, wed(10)), null);
+  kv('team-notes:notes', '2026-12-09');
+  assert.equal(reasonFor(cfg, agent, wed(10)), null);
+});
