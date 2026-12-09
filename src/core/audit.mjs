@@ -21,7 +21,7 @@ const tok = (s) => String(s).trim().replace(/[\s|]+/g, '_');
 
 /**
  * Pure: the rows the auditor must rule on, [{ id, kind, facts }]. Row ids are single tokens and stable within a day.
- *   issues: the owner's open tracker issues { key, title, state }; tasks: parsed task files { key, stage, stuck, done, mtime };
+ *   issues: the owner's open tracker issues { key, title, state, moved_at }; tasks: parsed task files { key, stage, stuck, done, mtime };
  *   runs: { agent, result, ended, file }; redo: open redo items { id, to }; agents: the config's agents;
  *   queued: queued jobs { id, agent, reason, created }; findings: { kind, text }; diskFreeGb.
  */
@@ -47,8 +47,10 @@ export function census({ issues = [], tasks = [], runs = [], redo = [], agents =
   const clean = [];
   for (const i of issues) {
     const t = byKey[i.key]; const marks = [];
+    const touched = t ? Math.max(t.mtime, Date.parse(i.moved_at ?? '') || 0) : 0; // a state move in the tracker is a touch: backlog time is not silence
     if (!t) marks.push('no task file');
-    else if (t.stage !== 'done' && nowMs - t.mtime >= STALE_DAYS * DAY) marks.push(t.stuck ? `stuck, last written ${age(t.mtime)} d ago: is the blocker still true and was its owner asked?` : `no session has written a line about it for ${age(t.mtime)} d`);
+    else if (t.stage !== 'done' && t.stuck && nowMs - t.mtime >= STALE_DAYS * DAY) marks.push(`stuck, last written ${age(t.mtime)} d ago: is the blocker still true and was its owner asked?`);
+    else if (t.stage !== 'done' && !t.stuck && nowMs - touched >= STALE_DAYS * DAY) marks.push(`no session has written a line about it for ${age(touched)} d`);
     else if (t.stage === 'done') marks.push('its task file says done and the tracker still has it open');
     if (marks.length) rows.push({ id: `WORK:${tok(i.key)}`, kind: 'WORK', facts: `${i.state}: ${marks.join('; ')} — ${String(i.title ?? '').slice(0, 80)}` });
     else clean.push(`${i.key} ${i.state}`);
@@ -99,7 +101,7 @@ export const due = (d = new Date()) => d.getDay() >= 1 && d.getDay() <= 5 && !st
 export function start(cfg, { findings = [], d = new Date() } = {}) {
   const day = localDay(d);
   const owners = Object.values(cfg.owner?.ids ?? {});
-  const issues = owners.length ? all(`SELECT key, title, state FROM issues WHERE state_type NOT IN ('completed', 'canceled', 'duplicate') AND assignee IN (${owners.map(() => '?').join(',')}) ORDER BY key`, ...owners) : [];
+  const issues = owners.length ? all(`SELECT key, title, state, moved_at FROM issues WHERE state_type NOT IN ('completed', 'canceled', 'duplicate') AND assignee IN (${owners.map(() => '?').join(',')}) ORDER BY key`, ...owners) : [];
   let free = null; try { const s = statfsSync(ws()); free = (Number(s.bavail) * Number(s.bsize)) / 1e9; } catch { /* not measurable here */ }
   const rows = census({
     issues, tasks: taskFiles(), runs: all('SELECT agent, result, ended, file FROM runs ORDER BY ended'), redo: redoItems().filter((r) => r.status === 'open'),

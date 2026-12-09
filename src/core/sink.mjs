@@ -1,5 +1,5 @@
 // The only way adapters write to the store: normalized records in, rows out. Adapters never see SQL.
-import { upsert, index } from './store.mjs';
+import { upsert, index, get } from './store.mjs';
 
 export function sinkFor(source) {
   return {
@@ -16,10 +16,14 @@ export function sinkFor(source) {
       index(`${source}:${row.id}`, source, row.text);
     },
     issue(i) {
+      // moved_at: when a sync saw the issue's state change. The audit counts "no line for N days" from it: an issue moved
+      // into Todo today has not sat unworked for the weeks it spent in the backlog.
+      const prev = get('SELECT state, moved_at FROM issues WHERE source = ? AND key = ?', source, i.key);
+      const movedAt = prev && prev.state !== i.state ? (i.updatedAt ?? new Date().toISOString()) : prev?.moved_at ?? null;
       upsert('issues', {
         source, key: i.key, title: i.title, body: (i.body ?? '').slice(0, 8000), state: i.state, state_type: i.stateType, assignee: i.assignee ?? null,
         assignee_name: i.assigneeName ?? null, author: i.author ?? null, labels: (i.labels ?? []).join(','), url: i.url ?? null,
-        created_at: i.createdAt ?? null, updated_at: i.updatedAt ?? null, due_date: i.dueDate ?? null,
+        created_at: i.createdAt ?? null, updated_at: i.updatedAt ?? null, due_date: i.dueDate ?? null, moved_at: movedAt,
       }, 'source,key');
       index(`${source}:${i.key}`, source, `${i.key} ${i.title}\n${i.body ?? ''}`);
     },

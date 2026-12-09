@@ -95,3 +95,13 @@ test('every agent in the example and the demo config is valid and has its proced
   }
   assert.deepEqual(validate(loadConfig()), []);
 });
+
+test('an issue that changed state in the tracker this week is not marked as weeks without a line: backlog time is not silence', () => {
+  const task = (key, o = {}) => ({ key, stage: 'todo', stuck: '', done: [], mtime: d(27), ...o });
+  const rows = census({ nowMs: now, issues: [{ key: 'M-1', title: 'm', state: 'Todo', moved_at: new Date(d(1)).toISOString() }, { key: 'M-2', title: 'm', state: 'Todo', moved_at: null }, { key: 'M-3', title: 'm', state: 'Todo', moved_at: new Date(d(1)).toISOString() }],
+    tasks: [task('M-1'), task('M-2'), task('M-3', { stuck: 'waits for the vendor' })] });
+  const f = (id) => rows.find((r) => r.id === id)?.facts ?? '';
+  assert.equal(rows.some((r) => r.id === 'WORK:M-1'), false);
+  assert.match(f('WORK:M-2'), /no session has written a line about it for 27 d/);
+  assert.match(f('WORK:M-3'), /stuck, last written 27 d ago/);
+});
