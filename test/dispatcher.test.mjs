@@ -5,7 +5,7 @@ import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig, HOME } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
-import { createDispatcher, reasonFor, inHours, composePrompt, dueTodo, taskJob } from '../src/core/dispatcher.mjs';
+import { createDispatcher, reasonFor, inHours, composePrompt, dueTodo, taskJob, todoKeys, overStuck } from '../src/core/dispatcher.mjs';
 import { get, all, kv } from '../src/core/store.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
 import { claim, claims } from '../src/core/board.mjs';
@@ -303,6 +303,7 @@ test('task sessions: each todo task of the agent gets its own session beside the
   assert.deepEqual(d.plan().map((p) => p.reason).sort(), ['cadence every 1 min', 'todo TS-1', 'todo TS-3']);
   assert.equal(d.start().length, 3, 'two task sessions start beside the one session the shared cap allows');
   const k1 = runner.started.find((s) => /Why now: todo TS-1\./.test(s.prompt));
+  assert.match(k1.prompt, /decide it yourself now when you are confident and the answer is clear/, 'a task session decides at once what is clear, it does not wait for the owner');
   assert.equal(k1.env.HQ_TASK, 'TS-1');
   assert.match(k1.prompt, /This run works ONLY TS-1/);
   assert.equal(runner.started.find((s) => /Why now: cadence/.test(s.prompt)).env.HQ_TASK, undefined);
@@ -316,4 +317,25 @@ test('task sessions: each todo task of the agent gets its own session beside the
   assert.equal(get("SELECT result FROM sessions WHERE reason = 'todo TS-1'").result, 'done');
   assert.equal(get("SELECT status FROM jobs WHERE reason LIKE 'cadence%'").status, 'running', 'the task session\'s run line is not taken for the agent\'s own run');
   assert.equal(all("SELECT 1 FROM runs WHERE agent = 'nightly' AND task = 'TS-1'").length, 1, 'the dispatcher adds no "ended without hq log" run for a task session that logged');
+});
+
+test('no task stays stuck past 7 days: it goes first into the task sessions as an UNSTICK run that is told its twin and must decide it; a parked task has no clock', () => {
+  init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const task = (key, body) => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: todo\nowner: capper\n${body}\n`);
+  task('UC-1', 'stuck: the owner decides which rule we build'); task('UC-2', 'stuck: waits for the vendor contract\nparked: 2026-01-02, the vendor owes the signed contract'); task('UC-3', '');
+  const sink = sinkFor('cap');
+  sink.issue({ key: 'UC-1', title: 'Auction auto-renew: relist for 7 days when an auction closes with no active bidder', state: 'Todo', stateType: 'unstarted' });
+  sink.issue({ key: 'UC-90', title: 'Auction auto-relist', state: 'Done', stateType: 'completed' });
+  const agent = { id: 'capper', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 1 } };
+  const day = (n) => new Date(Date.now() + n * 864e5);
+  assert.deepEqual(overStuck(agent, day(0)), [], 'the clock starts when the stuck line is first seen');
+  assert.deepEqual(todoKeys(agent, day(0)), ['UC-3']);
+  task('UC-1', 'stuck: still the owner, asked again'); // rewriting the line does not restart the clock
+  assert.deepEqual(overStuck(agent, day(8)).map((o) => [o.key, o.days]), [['UC-1', 8]]);
+  assert.deepEqual(todoKeys(agent, day(8)), ['UC-1'], 'past the cap it is first in line');
+  const cfg = { ...base, agents: [agent] };
+  assert.match(composePrompt(cfg, agent, 'todo UC-1'), /Stuck, and possibly built already as UC-90 \[Done\] "Auction auto-relist"/);
+  assert.doesNotMatch(composePrompt(cfg, agent, 'todo UC-3'), /Stuck, and possibly built already|UNSTICK: UC-3/, 'twins are looked for when a task is stuck, not before');
+  kv('stuck-since', JSON.stringify({ 'UC-1': day(-9).toISOString() }));
+  assert.match(composePrompt(cfg, agent, 'todo UC-1'), /UNSTICK: UC-1 has been stuck 9 days; the cap is 7\. This run ends with it DECIDED, by you; the owner is not asked/);
 });

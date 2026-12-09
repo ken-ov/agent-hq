@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { census, verdicts, open, start, close, stateOf, due, localDay } from '../src/core/audit.mjs';
+import { twins, unseenTwins } from '../src/core/twins.mjs';
 import { loadConfig, validate } from '../src/core/config.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
 import { upsert, run } from '../src/core/store.mjs';
@@ -104,4 +105,20 @@ test('an issue that changed state in the tracker this week is not marked as week
   assert.equal(rows.some((r) => r.id === 'WORK:M-1'), false);
   assert.match(f('WORK:M-2'), /no session has written a line about it for 27 d/);
   assert.match(f('WORK:M-3'), /stuck, last written 27 d ago/);
+});
+
+test('a stuck issue that a started or done issue already covers by title is a row until its task file names that issue', () => {
+  const I = (key, title, state, state_type) => ({ key, title, state, state_type });
+  const every = [I('Q-1', 'Auction auto-renew: relist for 7 days when an auction closes with no active bidder', 'Todo', 'unstarted'), I('Q-2', 'Marketplace auto-relist', 'Done', 'completed'),
+    I('Q-3', 'Auto-relist after the auction', 'Todo', 'unstarted'), I('Q-4', '[FE] Flip notifications to the new service', 'Todo', 'unstarted'), I('Q-5', '[BE] Flip notifications to the new service', 'In Progress', 'started'),
+    // a real tracker repeats its product words in most titles; they name no feature and carry no weight
+    ...Array.from({ length: 120 }, (_, n) => I(`F-${n}`, `Marketplace page: item${n}`, 'Done', 'completed'))];
+  const found = twins('Q-1', every);
+  assert.deepEqual(found.map((t) => t.key), ['Q-2'], 'unstarted work built nothing');
+  assert.deepEqual(twins('Q-4', every), [], 'the FE and the BE half of one feature are not twins');
+  assert.equal(unseenTwins('Q-1', '- Q-2 built it, the cap is left', found).length, 0);
+  const row = (twinsOf, stuck = 'waits for an answer') => census({ nowMs: now, issues: [{ key: 'Q-1', title: 'q', state: 'Todo' }], tasks: [{ key: 'Q-1', stage: 'todo', stuck, done: [], mtime: now }], twinsOf }).find((r) => r.id === 'WORK:Q-1')?.facts ?? '';
+  assert.match(row({ 'Q-1': found }), /possibly built already as Q-2 \[Done\]/);
+  assert.doesNotMatch(row({ 'Q-1': [] }), /possibly built/);
+  assert.equal(row({ 'Q-1': found }, ''), '', 'twins are looked for when a task is stuck, not before');
 });

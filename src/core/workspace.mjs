@@ -25,7 +25,7 @@ export function init() {
 
 const STAGES = ['todo', 'doing', 'review', 'blocked', 'done'];
 
-/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, done: [lines], mtime }. */
+/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, parked, done: [lines], mtime }. */
 export function parseTask(file, text) {
   const field = (k) => text.match(new RegExp(`^${k}:[ \\t]*(.*)$`, 'mi'))?.[1].trim() ?? '';
   const head = text.match(/^#\s+(\S+)\s+(.*)$/m);
@@ -39,7 +39,7 @@ export function parseTask(file, text) {
     owner: field('owner'),
     link: field('link'),
     next: field('next'),
-    stuck: field('stuck'),
+    stuck: field('stuck'), parked: field('parked'),
     done: doneSection.split('\n').filter((l) => /^- /.test(l)).map((l) => l.slice(2).trim()),
   };
 }

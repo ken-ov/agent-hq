@@ -19,6 +19,7 @@ import { stopped, redoItems, logRun, tasks } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
 import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
+import { twins, unseenTwins, twinText } from './twins.mjs';
 import * as sess from './sessions.mjs';
 import { liveReport, idleNoBlocker } from './team-activity.mjs';
 import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
@@ -115,6 +116,19 @@ export function dueTodo(keys = [], seen = {}, { now = Date.now(), busy = [], fre
     .sort((a, b) => last(a.k) - last(b.k) || a.i - b.i).slice(0, Math.max(0, free)).map(({ k }) => k);
 }
 /** The todo tasks of this agent that get a session now: its own or unowned, not stuck, not claimed by anyone else, oldest first. */
+export const STUCK_MAX_DAYS = 7;
+/**
+ * The stuck clock: since when each open task of this agent has had a `stuck:` line. A key keeps its first date while it stays
+ * stuck (rewriting the line does not restart it); first seen, the date is the task file's own. A `parked:` line stops the clock. Returns the keys past the cap,
+ * longest first: [{ key, days }]. No task stays stuck past STUCK_MAX_DAYS: it gets a session that must decide it.
+ */
+export function overStuck(agent, d = new Date()) {
+  const prev = JSON.parse(kv('stuck-since') ?? '{}'); const now = d.getTime(); const since = {};
+  for (const t of tasks()) if (t.stuck && !t.parked && t.stage !== 'done' && (!t.owner || t.owner === agent.id)) since[t.key] = prev[t.key] ?? new Date(Math.min(t.mtime, now)).toISOString();
+  if (JSON.stringify(prev) !== JSON.stringify(since)) kv('stuck-since', JSON.stringify(since));
+  return Object.entries(since).map(([key, at]) => ({ key, days: Math.floor((now - Date.parse(at)) / 864e5) })).filter((o) => o.days >= STUCK_MAX_DAYS).sort((a, b) => b.days - a.days);
+}
+
 export function todoKeys(agent, d = new Date()) {
   if (!agent.taskSessions) return [];
   const opt = { ...TASK_SESSIONS, ...(agent.taskSessions === true ? {} : agent.taskSessions) };
@@ -122,7 +136,8 @@ export function todoKeys(agent, d = new Date()) {
   const live = rows.filter((r) => r.status === 'queued' || r.status === 'running').map((r) => taskJob(r.reason));
   const seen = Object.fromEntries(rows.map((r) => [taskJob(r.reason), r.at]));
   const held = new Set(claims().filter((c) => !c.owner.startsWith(`${agent.id}@`)).map((c) => c.key));
-  const keys = tasks().filter((t) => t.stage === 'todo' && !t.stuck && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime).map((t) => t.key);
+  const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k)); // past the stuck cap: first in line, to be decided
+  const keys = [...capped, ...tasks().filter((t) => t.stage === 'todo' && !t.stuck && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime).map((t) => t.key)];
   return dueTodo(keys, seen, { now: d.getTime(), busy: live, free: opt.max - live.length, repeatMin: opt.repeatMin });
 }
 
@@ -152,7 +167,22 @@ export function triggerItems(agent, limit = 4) {
 }
 
 /** What a `todo <KEY>` session is told: one task, end to end, or its blocker in the task file. */
-const taskLine = (key) => `- This run works ONLY ${key}, end to end: \`hq claim ${key}\`, read its task file and its tracker issue, do the work and move its status on evidence. Your own run keeps the inbox items, the redo items and every other task: leave them. Other tasks run in parallel sessions right now: claim a checkout before you use it (\`hq claim checkout:<dir>\`). It cannot move (a decision, a question, a person, an access): write the exact blocker as \`stuck:\` in workspace/tasks/${key}.md (who owes what, since when) and ask that person where they read. A task left todo with no \`stuck:\` gets a new session later; a run that ends without touching ${key} is a miss.\n`;
+const taskLine = (key) => `- This run works ONLY ${key}, end to end: \`hq claim ${key}\`, read its task file and its tracker issue, do the work and move its status on evidence. Your own run keeps the inbox items, the redo items and every other task: leave them. Other tasks run in parallel sessions right now: claim a checkout before you use it (\`hq claim checkout:<dir>\`). It cannot move (a decision, a question, a person, an access): decide it yourself now when you are confident and the answer is clear from the code, the task and what already runs (built already -> close it as a duplicate; a question with a safe, reversible default -> take it, build it, write "decided by <you>: <what>, because <evidence>; to reverse: <how>"). Only what you cannot decide alone (money, a contract others built on, deleting data, a message to a real person, access between tenants, or a real toss-up) is left: write the exact blocker as \`stuck:\` in workspace/tasks/${key}.md (who owes what, since when) and ask that person where they read. A task left todo with no \`stuck:\` gets a new session later; a run that ends without touching ${key} is a miss.\n`;
+
+/** Twins are looked for when a task is stuck, not before: a stuck task's session is told which started or done issues say the same thing, until the task file names them. */
+export function twinLine(key) {
+  const t = tasks().find((x) => x.key === key);
+  if (!t?.stuck) return '';
+  let text = ''; try { text = readFileSync(join(HOME, 'workspace/tasks', `${key}.md`), 'utf8'); } catch { /* no task file */ }
+  let found = []; try { found = unseenTwins(key, text, twins(key, all("SELECT key, title, state, state_type FROM issues WHERE state_type IS NOT 'canceled'"))); } catch { /* no store */ }
+  return found.length ? `\n- Stuck, and possibly built already as ${twinText(found)}. Read each one and search the code for the feature's own words, then decide it yourself: built and it covers the whole task -> close the task as a duplicate with that evidence; built in part -> the task is only what is left; not the same -> say why. Either way write one line in workspace/tasks/${key}.md that names the other key.` : '';
+}
+
+/** What the session of a task stuck past the cap is told: it ends with the task decided. */
+export function unstickLine(agent, key, d = new Date()) {
+  const days = overStuck(agent, d).find((o) => o.key === key)?.days;
+  return days ? `\n- UNSTICK: ${key} has been stuck ${days} days; the cap is ${STUCK_MAX_DAYS}. This run ends with it DECIDED, by you; the owner is not asked. Take the first that fits: (1) built already under another key -> close it as a duplicate with the evidence; (2) it waits on a question or a choice -> answer it yourself: the safe, reversible default, build it, write "decided by ${agent.id}: <what>, because <evidence>; to reverse: <how>" in the task file and remove the \`stuck:\` line; (3) part of it can ship without the blocker -> ship that part, close this task on it and open a task for the rest that names who owes what; (4) nothing can move without someone outside (a person, money, a contract, a date) -> park it: set \`status: blocked\` and add a line \`parked: <date>, <who owes what, since when>\`; it leaves the stuck clock and comes back when that line is removed. Never decided alone, so they are (4): spending money, a contract others built on, deleting data, a message to a real person, access between tenants.` : '';
+}
 
 /** The prompt: core rules + expectations + the agent's procedure + why it runs + the brief + the trigger items. */
 export function composePrompt(cfg, agent, reason) {
@@ -166,7 +196,7 @@ export function composePrompt(cfg, agent, reason) {
     read('playbook/rules/core.md'),
     read('playbook/expectations.md'),
     procedure,
-    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) : ''}`,
+    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id })}`,
     items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');

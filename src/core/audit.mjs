@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import { all } from './store.mjs';
 import { redoItems, tasks as taskFiles, ws } from './workspace.mjs';
+import { twins, unseenTwins } from './twins.mjs';
 
 export const STALE_DAYS = 7;   // an open task whose file nobody has written for this long
 export const QUEUE_HOURS = 6;  // owed work that has not started for this long
@@ -21,11 +22,11 @@ const tok = (s) => String(s).trim().replace(/[\s|]+/g, '_');
 
 /**
  * Pure: the rows the auditor must rule on, [{ id, kind, facts }]. Row ids are single tokens and stable within a day.
- *   issues: the owner's open tracker issues { key, title, state, moved_at }; tasks: parsed task files { key, stage, stuck, done, mtime };
+ *   issues: the owner's open tracker issues { key, title, state, moved_at }; twinsOf: { key: [{ key, state }] } twins the task file does not name; tasks: parsed task files { key, stage, stuck, done, mtime };
  *   runs: { agent, result, ended, file }; redo: open redo items { id, to }; agents: the config's agents;
  *   queued: queued jobs { id, agent, reason, created }; findings: { kind, text }; diskFreeGb.
  */
-export function census({ issues = [], tasks = [], runs = [], redo = [], agents = [], queued = [], findings = [], diskFreeGb = null, nowMs = Date.now() } = {}) {
+export function census({ issues = [], tasks = [], twinsOf = {}, runs = [], redo = [], agents = [], queued = [], findings = [], diskFreeGb = null, nowMs = Date.now() } = {}) {
   const rows = [];
   const age = (ms, unit = DAY) => Math.round((nowMs - ms) / unit);
   const byKey = Object.fromEntries(tasks.map((t) => [t.key, t]));
@@ -48,6 +49,8 @@ export function census({ issues = [], tasks = [], runs = [], redo = [], agents =
   for (const i of issues) {
     const t = byKey[i.key]; const marks = [];
     const touched = t ? Math.max(t.mtime, Date.parse(i.moved_at ?? '') || 0) : 0; // a state move in the tracker is a touch: backlog time is not silence
+    // twinsOf: started or done issues with the same subject that the task file does not name (twins.mjs)
+    if (t?.stuck && twinsOf[i.key]?.length) marks.push(`possibly built already as ${twinsOf[i.key].map((x) => `${x.key} [${x.state}]`).join(', ')}, and its task file says nothing about them: check the code before ruling that it waits`);
     if (!t) marks.push('no task file');
     else if (t.stage !== 'done' && t.stuck && nowMs - t.mtime >= STALE_DAYS * DAY) marks.push(`stuck, last written ${age(t.mtime)} d ago: is the blocker still true and was its owner asked?`);
     else if (t.stage !== 'done' && !t.stuck && nowMs - touched >= STALE_DAYS * DAY) marks.push(`no session has written a line about it for ${age(touched)} d`);
@@ -103,8 +106,11 @@ export function start(cfg, { findings = [], d = new Date() } = {}) {
   const owners = Object.values(cfg.owner?.ids ?? {});
   const issues = owners.length ? all(`SELECT key, title, state, moved_at FROM issues WHERE state_type NOT IN ('completed', 'canceled', 'duplicate') AND assignee IN (${owners.map(() => '?').join(',')}) ORDER BY key`, ...owners) : [];
   let free = null; try { const s = statfsSync(ws()); free = (Number(s.bavail) * Number(s.bsize)) / 1e9; } catch { /* not measurable here */ }
+  const files = taskFiles(); const every = all("SELECT key, title, state, state_type FROM issues WHERE state_type IS NOT 'canceled'");
+  const textOf = (k) => { try { return readFileSync(ws('tasks', `${k}.md`), 'utf8'); } catch { return ''; } };
+  const twinsOf = Object.fromEntries(issues.map((i) => [i.key, unseenTwins(i.key, textOf(i.key), twins(i.key, every))]));
   const rows = census({
-    issues, tasks: taskFiles(), runs: all('SELECT agent, result, ended, file FROM runs ORDER BY ended'), redo: redoItems().filter((r) => r.status === 'open'),
+    issues, twinsOf, tasks: files, runs: all('SELECT agent, result, ended, file FROM runs ORDER BY ended'), redo: redoItems().filter((r) => r.status === 'open'),
     agents: cfg.agents ?? [], queued: all("SELECT id, agent, reason, created FROM jobs WHERE status = 'queued' ORDER BY id"), findings, diskFreeGb: free, nowMs: d.getTime(),
   });
   mkdirSync(dirname(stateFile(day)), { recursive: true }); mkdirSync(dirname(sheetFile(day)), { recursive: true });
