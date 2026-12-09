@@ -71,3 +71,22 @@ test('while slack-review-required is set, an agent thread reply or reminder is r
     rmSync(flag, { force: true });
   }
 });
+
+test('a release-schedule post is queued for the owner, never sent; the owner sends it with sendQueued', async () => {
+  const { outbox, sendQueued } = await import('../src/core/gates.mjs');
+  const before = sent.length;
+  const ch = cfg.reply.allowedChannels[0];
+  const q = await post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train (2 PM): 12 tickets.', key: 'release:2026-12-11', source: 'demo' });
+  assert.equal(q.queued, true);
+  assert.equal(sent.length, before);
+  const again = await post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train (2 PM): 12 tickets.', key: 'release:2026-12-11', source: 'demo' });
+  assert.equal(again.id, q.id);
+  assert.equal(outbox().filter((e) => e.id === q.id).length, 1);
+  process.env.HQ_AGENT = 'release-train';
+  await assert.rejects(sendQueued(cfg, [chat], q.id), /only the owner/);
+  delete process.env.HQ_AGENT;
+  const r = await sendQueued(cfg, [chat], q.id);
+  assert.equal(r.sent, true);
+  assert.equal(sent.length, before + 1);
+  assert.equal(outbox().some((e) => e.id === q.id), false);
+});

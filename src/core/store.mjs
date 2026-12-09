@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS items (
   at TEXT, status TEXT DEFAULT 'open', draft TEXT, confidence REAL, note TEXT, updated TEXT);
 CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, last_ok TEXT, last_error TEXT, error_at TEXT, fails INTEGER DEFAULT 0, summary TEXT);
 CREATE TABLE IF NOT EXISTS claims (key TEXT PRIMARY KEY, owner TEXT, what TEXT, at TEXT, until TEXT);
+CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, at TEXT, channel TEXT, thread TEXT, key TEXT, source TEXT, text TEXT, status TEXT DEFAULT 'pending', out TEXT, updated TEXT);
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, reason TEXT, status TEXT DEFAULT 'queued', not_before TEXT, created TEXT,
   started TEXT, ended TEXT, pid INTEGER, exit_code INTEGER, tokens INTEGER, trace TEXT);

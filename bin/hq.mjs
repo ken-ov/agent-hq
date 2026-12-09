@@ -246,7 +246,16 @@ const commands = {
     const { cfg, adapters } = await context();
     const { post } = await import('../src/core/gates.mjs');
     if (!f.channel || !f.stdin) die('usage: echo "text" | hq post --channel <c> [--thread t] [--key k] -');
-    print(await post(cfg, adapters, { channel: f.channel, thread: f.thread, key: f.key, source: f.source, text: await stdin(), dryRun: Boolean(f['dry-run']) }));
+    print(await post(cfg, adapters, { channel: f.channel, thread: f.thread, key: f.key, source: f.source, train: f.train, text: await stdin(), dryRun: Boolean(f['dry-run']) }));
+  },
+  async outbox() {
+    // Release-schedule posts wait here for the owner: `hq outbox` lists, `hq outbox send <id>` / `hq outbox discard <id>`.
+    const { cfg, adapters } = await context();
+    const g = await import('../src/core/gates.mjs');
+    const [act, id] = f._;
+    if (!act || act === 'list') return print(g.outbox());
+    if (!['send', 'discard'].includes(act) || !id) die('usage: hq outbox [list] | hq outbox send <id> | hq outbox discard <id>');
+    print(await g.sendQueued(cfg, adapters, id, { discard: act === 'discard' }));
   },
   async done() { const { setStatus } = await import('../src/core/inbox.mjs'); print(setStatus(f._[0], 'done', { note: f.note })); },
   async dismiss() {

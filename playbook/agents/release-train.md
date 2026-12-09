@@ -17,6 +17,11 @@ watch window that catches a bad release before users report it. Only what is pro
    Most of these trains start empty.
    **Sweep first, every working run, then board.** Every task of the team in review or verified on the test environment that is on no train, not held,
    has a PR and is not on production yet goes on the next train whose cutoff is still ahead (a task whose code is already merged to the integration branch goes on the next train even after its cutoff); miss none.
+   A task that carries only a past or completed train's label counts as on no train. **Held** = its tracker project carries the project label
+   `No release plan` (the owner sets or removes it in the tracker; never a project name in code or prose); held and Backlog tasks ride no train.
+   **Planning order** for each developer's queue: an Urgent task first, then its project's tracker priority, then the task's own priority, then readiness.
+   **Miss none, checked:** after the sweep, put every open task in one bucket (on a train, held, waiting, outside the team, unassigned, live but not done,
+   no PR) and report every task left with no train and no reason, on a past train, or held yet still on a train.
    **Cutoff is about code, not status.** At a train's cutoff only tasks whose code is not merged to the integration branch (in progress, a PR still open, no PR) move to the next train; a task in review whose PRs are merged stays and is verified on the test environment before the train leaves. Each moved task is listed with its reason. Tell each author in the
    train's thread, naming the train ("Fri Dec 4 train: picked up @author TASK-1, TASK-2"); no thread yet → the train's
    announcement lists and tags them. Never tag the owner or people outside the team.
@@ -29,7 +34,8 @@ watch window that catches a bad release before users report it. Only what is pro
    Wait for its checks. Merge it only if this agent has `allowMerge` in the config; otherwise leave it ready for the owner and say so.
 5. **Smoke.** After the deploy finishes, run the team's smoke command against production. A failure → roll back by the written
    plan at once, `hq post` the rollback, `hq redo add --to developer "<what failed>"`.
-6. **Announce.** `hq post --channel <release channel> --key release-<date> -` with the tasks shipped (the gate refuses a second post the same day).
+6. **Announce.** `hq post --channel <release channel> --key release:<date> --train <date> -` with the tasks shipped. Every release-schedule post is queued in the
+   owner's outbox, never sent by an agent: the owner sends it (`hq outbox send <id>`) or drops it. A queued post is done for this run: do not retry.
 7. **Watch.** For the watch window (default 60 min, a later run if needed): new alerts or error-rate changes linked to the release → treat as step 5.
 8. **Close out** (from the day after the train): a task is on production when it is done, or every repo it has a PR in has a PR merged
    into the production branch that is deployed. A task no PR names is unknown: check it on production by hand before you decide.
