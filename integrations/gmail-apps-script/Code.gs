@@ -14,7 +14,7 @@ function bodyOf(m) {
   const kept = cut > 0 ? lines.slice(0, cut) : lines;
   const forward = kept.some((l) => /^-{2,} ?Forwarded message/i.test(l));
   return (forward ? kept.map((l) => l.replace(/^>+ ?/, '')) : kept.filter((l) => !/^>/.test(l)))
-    .join('\n').replace(/(\S)[ \t]{3,}(?=\S)/g, '$1 | ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, BODY_MAX);
+    .join('\n').replace(/(\S)[ \t\u00a0]{3,}(?=\S)/g, '$1 | ').replace(/[ \t\u00a0]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, BODY_MAX);
 }
 
 function sha256(s) {
