@@ -58,9 +58,11 @@ test('a new inbox item for the agent\'s role starts one session, with the prompt
   assert.match(get("SELECT summary FROM runs WHERE agent = 'triage'").summary, /without hq log/);
 });
 
-test('a reviewer runs when the builders it reviews have new runs', () => {
+test('a reviewer gathers its builders\' runs: one fresh run waits, then runs after the hold or at the batch size', () => {
   logRun({ agent: 'triage', result: 'done', summary: 'x' });
-  assert.match(reasonFor(base, base.agents[1]), /run\(s\) to review/);
+  assert.equal(reasonFor(base, base.agents[1]), null);
+  assert.match(reasonFor(base, base.agents[1], new Date(Date.now() + 181 * 60e3)), /run\(s\) to review/);
+  assert.match(reasonFor(base, { ...base.agents[1], reviewBatch: 1 }), /1 run\(s\) to review/);
 });
 
 test('cadence + gate: a failing gate records an idle job and starts nothing', () => {

@@ -64,6 +64,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
       "at": ["09:00", "15:00"],            // local time slots, once a day each (optional)
       "hours": "8-20",                     // only start inside these local hours ("22-6" wraps midnight)
       "reviewedBy": "supervisor",          // a different agent with kind "reviewer"; self-review is refused
+      "reviewBatch": 5,                    // (a reviewer) start when this many builder runs wait ...
+      "reviewHoldMin": 180,                // ... or when the oldest has waited this long: one session per batch
       "model": "haiku",                    // overrides runner.model
       "timeoutMin": 30,
       "cwd": "../my-repo",                 // folder the session starts in (relative to the install)

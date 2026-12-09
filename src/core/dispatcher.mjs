@@ -24,6 +24,7 @@ const safe = (fn) => { try { return fn(); } catch { return undefined; } };
 
 const nowIso = () => new Date().toISOString();
 export const AUTH_HOLD_MIN = 30;
+export const REVIEW_BATCH = 5; export const REVIEW_HOLD_MIN = 180;
 /** Pure: the runner said its credential is missing or refused -> a short reason, else null. */
 export function authError(output = '') {
   const m = String(output).match(/Not logged in|Invalid API key|invalid x-api-key|authentication_error|OAuth token (?:has )?expired|Credit balance is too low/i);
@@ -57,8 +58,11 @@ export function reasonFor(cfg, agent, d = new Date()) {
   if ((agent.kind ?? 'builder') === 'reviewer') {
     const builders = cfg.agents.filter((a) => a.reviewedBy === agent.id).map((a) => a.id);
     if (builders.length) {
-      const n = get(`SELECT count(*) AS n FROM runs WHERE agent IN (${builders.map(() => '?').join(',')}) AND result != 'idle' AND ended > ?`, ...builders, last).n;
-      if (n) return `${n} run(s) to review`;
+      const r = get(`SELECT count(*) AS n, min(ended) AS oldest FROM runs WHERE agent IN (${builders.map(() => '?').join(',')}) AND result != 'idle' AND ended > ?`, ...builders, last);
+      // Reviews gather: one session for a batch of runs, not one per run (a session per finished run was the biggest source of
+      // short, low-value sessions). Runs at reviewBatch runs or when the oldest has waited reviewHoldMin; a slot reviews them anyway.
+      const batch = agent.reviewBatch ?? REVIEW_BATCH; const holdMin = agent.reviewHoldMin ?? REVIEW_HOLD_MIN;
+      if (r.n && (r.n >= batch || d - new Date(r.oldest) >= holdMin * 60e3)) return `${r.n} run(s) to review`;
     }
   }
   const today = localDay(d);
