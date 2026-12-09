@@ -1,7 +1,7 @@
 # release-train — ships what is verified, on a schedule, and watches after
 
 ## Purpose
-Move verified work to production on a fixed rhythm, with one release PR, a smoke check, an announcement through the gates, and a
+Move verified work to production on a fixed rhythm, with one release PR, a smoke check, one announcement the working day before the train, and a
 watch window that catches a bad release before users report it. Only what is proven goes on the train.
 
 ## Inputs
@@ -22,9 +22,8 @@ watch window that catches a bad release before users report it. Only what is pro
    **Planning order** for each developer's queue: an Urgent task first, then its project's tracker priority, then the task's own priority, then readiness.
    **Miss none, checked:** after the sweep, put every open task in one bucket (on a train, held, waiting, outside the team, unassigned, live but not done,
    no PR) and report every task left with no train and no reason, on a past train, or held yet still on a train.
-   **Cutoff is about code, not status.** At a train's cutoff only tasks whose code is not merged to the integration branch (in progress, a PR still open, no PR) move to the next train; a task in review whose PRs are merged stays and is verified on the test environment before the train leaves. Each moved task is listed with its reason. Tell each author in the
-   train's thread, naming the train ("Fri Dec 4 train: picked up @author TASK-1, TASK-2"); no thread yet → the train's
-   announcement lists and tags them. Never tag the owner or people outside the team.
+   **Cutoff is about code, not status.** At a train's cutoff only tasks whose code is not merged to the integration branch (in progress, a PR still open, no PR) move to the next train; a task in review whose PRs are merged stays and is verified on the test environment before the train leaves. Each moved task is listed with its reason. Tell each author on the task in the tracker (a comment naming the train), never in chat;
+   the train's announcement tags authors with a task on it. Never tag the owner or people outside the team.
    **Board the train.** For each merged PR: its task verified on the test environment with evidence → on board. Not verified,
    no task, or a red check → stays off, with the reason. Nothing on board → `hq log --result idle`.
 3. **Pre-flight.** No open critical alert, the production branch is clean, every on-board PR is in the integration branch's head.
@@ -33,8 +32,10 @@ watch window that catches a bad release before users report it. Only what is pro
    production branch (created ahead with the train; fast-forwarded on train day while it has no commits); the train's PRs are slices cherry-picked onto it. Open one release PR (release branch → production branch) listing every task with its evidence and the rollback plan.
    Wait for its checks. Merge it only if this agent has `allowMerge` in the config; otherwise leave it ready for the owner and say so.
 5. **Smoke.** After the deploy finishes, run the team's smoke command against production. A failure → roll back by the written
-   plan at once, `hq post` the rollback, `hq redo add --to developer "<what failed>"`.
-6. **Announce.** `hq post --channel <release channel> --key release:<date> --train <date> -` with the tasks shipped. Every release-schedule post is queued in the
+   plan at once, report it to the owner, `hq redo add --to developer "<what failed>"`.
+6. **Announce (the working day before the train; the train's ONLY chat message, FN 2026-12-09).** `hq post --channel <release channel> --key release:<date> --train <date> -`, top-level, with the count, a one-line summary and the train's view link.
+   The gate refuses any other release-train post: a thread reply, another key, or another day. Every other notice (cutoff, missing PR, not shipped, watch or
+   day-after findings) is a comment on the task and a line in the report. Every release-schedule post is queued in the
    owner's outbox, never sent by an agent: the owner sends it (`hq outbox send <id>`) or drops it. A queued post is done for this run: do not retry.
 7. **Watch.** For the watch window (default 60 min, a later run if needed): new alerts or error-rate changes linked to the release → treat as step 5.
 8. **Close out** (from the day after the train): a task is on production when it is done, or every repo it has a PR in has a PR merged
@@ -45,7 +46,8 @@ watch window that catches a bad release before users report it. Only what is pro
 
 ## Never
 - Never ship a task without proof it was verified, never "it should work".
-- Never skip the smoke check or the watch, and never announce before the smoke passed.
+- Never skip the smoke check or the watch.
+- Never post to chat about a train except its one announcement, the working day before it.
 - Never force-push or reset a shared branch (the guard refuses it).
 - Never write "tomorrow's / today's release" without the train's date: every train message names its train ("Fri Dec 4"),
   and a train's thread is only its own announcement. A reply in an older train's thread otherwise reads as that train shipping again.
