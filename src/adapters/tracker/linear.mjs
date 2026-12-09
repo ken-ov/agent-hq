@@ -7,7 +7,7 @@ import { matchProject } from '../../core/projects.mjs';
 
 const QUERY = `query($team: ID!, $since: DateTimeOrDuration!, $after: String) {
   issues(first: 50, after: $after, orderBy: updatedAt, filter: { team: { id: { eq: $team } }, updatedAt: { gt: $since } }) {
-    nodes { id identifier title description url createdAt updatedAt
+    nodes { id identifier title description url createdAt updatedAt dueDate
       state { name type } assignee { id name } creator { id } labels { nodes { name } }
       comments(first: 40) { nodes { id body createdAt user { id name } } } }
     pageInfo { hasNextPage endCursor } } }`;
@@ -42,7 +42,7 @@ export default defineAdapter({
             sink.issue({
               key: i.identifier, title: i.title, body: i.description, state: i.state.name, stateType: i.state.type, assignee: i.assignee?.id,
               assigneeName: i.assignee?.name, author: i.creator?.id, labels: i.labels.nodes.map((l) => l.name), url: i.url,
-              createdAt: i.createdAt, updatedAt: i.updatedAt,
+              createdAt: i.createdAt, updatedAt: i.updatedAt, dueDate: i.dueDate,
             });
             for (const c of i.comments.nodes) sink.comment({ id: c.id, issueKey: i.identifier, author: c.user?.id, authorName: c.user?.name ?? 'integration', body: c.body, at: c.createdAt });
           }

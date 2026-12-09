@@ -48,19 +48,24 @@ export function threadReply(s, issues, stage) {
   return short(`${tag} ${where}: ${issues.map((i) => i.key).join(', ')}`, 195);
 }
 
-/** Pure: the daily status post (null when nothing open is watched). */
+/**
+ * Pure: the daily status post (null when nothing open is watched). It opens with a greeting and one sentence saying what it is,
+ * links every key, and shows the tracker's due date only, never a release date (FN 2026-12-09).
+ */
 export function dailyText(cfg, list, nowMs) {
   const open = list.filter((i) => !CLOSED.has(i.state_type));
   const owner = (i) => (i.assignee_name || i.assignee ? String(i.assignee_name ?? i.assignee).split(' ')[0] : 'no owner');
-  const due = (i) => String(i.labels ?? '').split(',').map((l) => l.trim()).find((l) => /\d{4}-\d{2}-\d{2}/.test(l));
-  const line = (i) => `• ${i.key} ${short(i.title)} — ${owner(i)}${due(i) && stageOf(cfg, i) !== 'live' ? ` · ${due(i)}` : ''}`;
+  const due = (i) => (/^\d{4}-\d{2}-\d{2}$/.test(i.due_date ?? '') ? `due ${i.due_date}` : '');
+  const key = (i) => (i.url ? `<${i.url}|${i.key}>` : i.key);
+  const line = (i) => `• ${key(i)} ${short(i.title)} — ${owner(i)}${due(i) && stageOf(cfg, i) !== 'live' ? ` · ${due(i)}` : ''}`;
   const groups = [
     ['Ready to test', open.filter((i) => stageOf(cfg, i) === 'ready')],
     ['In progress', open.filter((i) => !stageOf(cfg, i))],
     ['Live (last 3 days)', open.filter((i) => stageOf(cfg, i) === 'live' && nowMs - Date.parse(i.updated_at) < 3 * 86400e3)],
   ].filter(([, rows]) => rows.length);
   if (!groups.length) return null;
-  return [`Status, ${localDay(cfg, nowMs)}`, ...groups.flatMap(([title, rows]) => ['', `*${title}*`, ...rows.map(line)])].join('\n');
+  const intro = `Hello everyone, here is the status for ${localDay(cfg, nowMs)}: where each ticket stands and when it is due.`;
+  return [intro, ...groups.flatMap(([title, rows]) => ['', `*${title}*`, ...rows.map(line)])].join('\n');
 }
 
 /** Pure: is the daily post due, given the local day it was last queued? */

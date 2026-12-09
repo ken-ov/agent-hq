@@ -25,7 +25,7 @@ test('setup', () => {
   const sink = sinkFor('demo');
   sink.message({ id: 'p1', channel: '#core', author: 'u-pat', text: 'first issues: ABC-1 ABC-2', at: minutesAgo(60) });
   sink.message({ id: 'p2', channel: '#core', author: 'u-pat', text: 'and ABC-3', at: minutesAgo(50) });
-  sink.issue({ key: 'ABC-1', title: 'Banner opens the wrong page', state: 'Verified', stateType: 'started', assignee: 'u-alice', assigneeName: 'Alice A', updatedAt: minutesAgo(10), labels: ['Prod 2026-12-11'] });
+  sink.issue({ key: 'ABC-1', title: 'Banner opens the wrong page', state: 'Verified', stateType: 'started', assignee: 'u-alice', assigneeName: 'Alice A', updatedAt: minutesAgo(10), labels: ['Prod 2026-12-11'], dueDate: '2026-12-10', url: 'https://tracker.example/ABC-1' });
   sink.issue({ key: 'ABC-2', title: 'Hunting lease layout', state: 'Verified', stateType: 'started', assignee: 'u-alice', assigneeName: 'Alice A', updatedAt: minutesAgo(10) });
   sink.issue({ key: 'ABC-3', title: 'Signing flow for new owners', state: 'In Progress', stateType: 'started', assignee: null, updatedAt: minutesAgo(10) });
 });
@@ -48,7 +48,9 @@ test('the daily post is due once per working day from fromHour, never after unti
   assert.equal(S.dailyDue(cfg, s, null, Date.parse('2026-12-12T20:00:00Z')), false); // Saturday
   assert.equal(S.dailyDue(cfg, s, null, Date.parse('2026-12-21T20:00:00Z')), false); // after until
   const text = S.dailyText(cfg, S.watchList(s), Date.parse('2026-12-09T20:00:00Z'));
-  assert.match(text, /\*Ready to test\*\n• ABC-1 .* — Alice · Prod 2026-12-11/);
+  assert.match(text, /^Hello everyone, here is the status for 2026-12-09: .+\.\n/);
+  assert.match(text, /\*Ready to test\*\n• <https:\/\/tracker\.example\/ABC-1\|ABC-1> .* — Alice · due 2026-12-10$/m);
+  assert.doesNotMatch(text, /Prod 2026-12-11/);
   assert.match(text, /\*In progress\*\n• ABC-3 .* — no owner/);
 });
 

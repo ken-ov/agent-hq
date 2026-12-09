@@ -19,7 +19,7 @@ export function sinkFor(source) {
       upsert('issues', {
         source, key: i.key, title: i.title, body: (i.body ?? '').slice(0, 8000), state: i.state, state_type: i.stateType, assignee: i.assignee ?? null,
         assignee_name: i.assigneeName ?? null, author: i.author ?? null, labels: (i.labels ?? []).join(','), url: i.url ?? null,
-        created_at: i.createdAt ?? null, updated_at: i.updatedAt ?? null,
+        created_at: i.createdAt ?? null, updated_at: i.updatedAt ?? null, due_date: i.dueDate ?? null,
       }, 'source,key');
       index(`${source}:${i.key}`, source, `${i.key} ${i.title}\n${i.body ?? ''}`);
     },
