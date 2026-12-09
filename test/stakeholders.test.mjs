@@ -30,14 +30,15 @@ test('setup', () => {
   sink.issue({ key: 'ABC-3', title: 'Signing flow for new owners', state: 'In Progress', stateType: 'started', assignee: null, updatedAt: minutesAgo(10) });
 });
 
-test('one thread reply per thread and stage, tagging the stakeholder, under 200 chars', () => {
+test('one reply per stakeholder: greets, lists every watched issue with title and due date by stage, and thanks', () => {
   const p = S.plan(cfg, Date.parse('2026-12-09T05:00:00Z'));
   const replies = p.filter((m) => m.kind === 'reply');
   assert.equal(replies.length, 1);
   assert.equal(replies[0].thread, 'p1');
-  assert.equal(replies[0].text, '<@u-pat> ready for you to test: ABC-1, ABC-2');
-  const one = S.threadReply(cfg.stakeholders[0], [{ key: 'ABC-9', title: 'x'.repeat(300) }], 'live');
-  assert.ok(one.startsWith('<@u-pat> ABC-9 is live') && [...one].length < 200);
+  assert.equal(replies[0].text, ["Hi <@u-pat>, here's where your issues stand:", '*Ready to test*',
+    '• <https://tracker.example/ABC-1|ABC-1> Banner opens the wrong page (due 2026-12-10)', '• ABC-2 Hunting lease layout',
+    '*In progress*', '• ABC-3 Signing flow for new owners — no owner', 'Let us know if anything looks off. Thanks!'].join('\n'));
+  assert.deepEqual(replies[0].marks, ['stakeholder:u-pat:ABC-1:ready', 'stakeholder:u-pat:ABC-2:ready']);
 });
 
 test('the daily post is due once per working day from fromHour, never after until', () => {

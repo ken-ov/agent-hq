@@ -2,7 +2,7 @@
 // a close, async loop: told in the thread when an issue is ready to test or live, and one status post a day while their testing
 // lasts (FN 2026-12-09). The issue keys named in the stakeholder's channel are the watch list. No model:
 //   - items(): an inbox item for a watched issue with no assignee, or one untouched staleHours while not yet ready or live;
-//   - plan():  the posts owed now: one reply per thread when its issues reach a stage, and the daily post (dailyUpdate.fromHour
+//   - plan():  the posts owed now: one reply (all watched issues) when an issue reaches a stage, and the daily post (dailyUpdate.fromHour
 //              local time, working days, until dailyUpdate.until);
 //   - queue(): sends the plan through gates.post; list the channel in reply.approvalChannels and every post waits in the outbox
 //              for the owner's send (board "Needs you").
@@ -13,7 +13,7 @@ import { post } from './gates.mjs';
 
 const KEY = /\b[A-Z]{2,6}-\d+\b/g;
 const CLOSED = new Set(['canceled', 'duplicate']);
-const loopCfg = (cfg) => ({ readyStates: [], liveStates: [], staleHours: 36, ...(cfg.stakeholderLoop ?? {}) });
+const loopCfg = (cfg) => ({ readyStates: [], liveStates: [], reviewStates: [], staleHours: 36, ...(cfg.stakeholderLoop ?? {}) });
 const local = (cfg, ms) => new Date(ms + (cfg.teamActivity?.utcOffsetMinutes ?? 0) * 60e3);
 export const localDay = (cfg, ms) => local(cfg, ms).toISOString().slice(0, 10);
 const short = (t = '', n = 80) => { const s = String(t).replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
@@ -40,12 +40,27 @@ export function watchList(s) {
     .sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }));
 }
 
-/** Pure: one thread reply for the issues of one thread that reached a stage; under 200 chars. */
-export function threadReply(s, issues, stage) {
-  const tag = `<@${s.ids[sourceOf(s)]}>`;
-  const where = stage === 'live' ? 'live' : 'ready for you to test';
-  if (issues.length === 1) return short(`${tag} ${issues[0].key} is ${where}: ${issues[0].title}`, 195);
-  return short(`${tag} ${where}: ${issues.map((i) => i.key).join(', ')}`, 195);
+const owner = (i) => (i.assignee_name || i.assignee ? String(i.assignee_name ?? i.assignee).split(' ')[0] : 'no owner');
+const dueOf = (i) => (/^\d{4}-\d{2}-\d{2}$/.test(i.due_date ?? '') ? `due ${i.due_date}` : '');
+const keyOf = (i) => (i.url ? `<${i.url}|${i.key}>` : i.key);
+
+/**
+ * Pure: the thread reply sent when a watched issue newly becomes ready or live (FN 2026-12-09, owner-approved sample). It greets
+ * the stakeholder and lists ALL their open watched issues with title and due date: Ready to test / In review (cfg.stakeholderLoop
+ * .reviewStates) / In progress / Live (last 3 days), then thanks them. No length cap: an approval-channel post is read first.
+ */
+export function threadReply(cfg, s, list, nowMs = Date.now()) {
+  const open = list.filter((i) => !CLOSED.has(i.state_type));
+  const review = new Set(loopCfg(cfg).reviewStates);
+  const due = (i) => (dueOf(i) ? ` (${dueOf(i)})` : '');
+  const groups = [
+    ['Ready to test', open.filter((i) => stageOf(cfg, i) === 'ready'), () => ''],
+    ['In review', open.filter((i) => !stageOf(cfg, i) && review.has(i.state)), (i) => ` — ${owner(i)}, ${String(i.state).toLowerCase()}`],
+    ['In progress', open.filter((i) => !stageOf(cfg, i) && !review.has(i.state)), (i) => ` — ${owner(i)}`],
+    ['Live', open.filter((i) => stageOf(cfg, i) === 'live' && nowMs - Date.parse(i.updated_at) < 3 * 86400e3), () => ''],
+  ].filter(([, rows]) => rows.length);
+  const lines = groups.flatMap(([title, rows, who]) => [`*${title}*`, ...rows.map((i) => `• ${keyOf(i)} ${short(i.title)}${who(i)}${stageOf(cfg, i) === 'live' ? '' : due(i)}`)]);
+  return [`Hi <@${s.ids[sourceOf(s)]}>, here's where your issues stand:`, ...lines, 'Let us know if anything looks off. Thanks!'].join('\n');
 }
 
 /**
@@ -54,10 +69,7 @@ export function threadReply(s, issues, stage) {
  */
 export function dailyText(cfg, list, nowMs) {
   const open = list.filter((i) => !CLOSED.has(i.state_type));
-  const owner = (i) => (i.assignee_name || i.assignee ? String(i.assignee_name ?? i.assignee).split(' ')[0] : 'no owner');
-  const due = (i) => (/^\d{4}-\d{2}-\d{2}$/.test(i.due_date ?? '') ? `due ${i.due_date}` : '');
-  const key = (i) => (i.url ? `<${i.url}|${i.key}>` : i.key);
-  const line = (i) => `• ${key(i)} ${short(i.title)} — ${owner(i)}${due(i) && stageOf(cfg, i) !== 'live' ? ` · ${due(i)}` : ''}`;
+  const line = (i) => `• ${keyOf(i)} ${short(i.title)} — ${owner(i)}${dueOf(i) && stageOf(cfg, i) !== 'live' ? ` · ${dueOf(i)}` : ''}`;
   const groups = [
     ['Ready to test', open.filter((i) => stageOf(cfg, i) === 'ready')],
     ['In progress', open.filter((i) => !stageOf(cfg, i))],
@@ -92,9 +104,11 @@ export function plan(cfg, nowMs = Date.now()) {
       const k = `${i.thread}|${stage}`;
       owed.set(k, [...(owed.get(k) ?? []), i]);
     }
-    for (const [k, issues] of owed) {
-      const [thread, stage] = k.split('|');
-      out.push({ kind: 'reply', s, keys: issues.map((i) => i.key), stage, thread, text: threadReply(s, issues, stage), marks: issues.map((i) => `stakeholder:${id}:${i.key}:${stage}`) });
+    // One reply per stakeholder, however many threads moved: it lists every watched issue, so two replies would repeat it.
+    if (owed.size) {
+      const [thread, stage] = [...owed.keys()].at(-1).split('|');
+      const moved = [...owed].flatMap(([k, issues]) => issues.map((i) => ({ key: i.key, stage: k.split('|')[1] })));
+      out.push({ kind: 'reply', s, keys: moved.map((m) => m.key), stage, thread, text: threadReply(cfg, s, list, nowMs), marks: moved.map((m) => `stakeholder:${id}:${m.key}:${m.stage}`) });
     }
     if (dailyDue(cfg, s, kv(`stakeholder-daily:${id}`), nowMs)) {
       const text = dailyText(cfg, list, nowMs);
