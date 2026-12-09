@@ -354,7 +354,7 @@ function needRow(i) {
   return row({ id: `n:${i.id}`, key: `#${i.id}`, link: i.link, title: `${i.who ? `${i.who}: ` : ''}${first}`, line: rest || i.reason || '', rail: tone === 'line' ? 'gold' : tone,
     right: `<span class="tag${tone === 'line' ? '' : ` t-${tone}`}">${esc(i.kind)}</span><span class="ago">${esc(ago(i.at))}</span><button class="btn act" data-act="done" data-id="${esc(i.id)}"${busy ? ' disabled' : ''}>Done</button><button class="btn ghost act" data-act="dismiss" data-id="${esc(i.id)}"${busy ? ' disabled' : ''}>Dismiss</button>`,
     extra: i.draft ? `<div class="draft"><b>Draft reply</b><span class="conf">confidence ${esc(conf(i.confidence))}</span><div>${rich(i.draft)}</div></div>` : '',
-    more: `<div class="line pre">${rich(i.summary)}</div>${i.reason ? `<div class="line"><b>Why you:</b> ${esc(i.reason)}</div>` : ''}${i.note ? `<div class="line"><b>Note:</b> ${rich(i.note)}</div>` : ''}<div class="links">${safeUrl(i.link) ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Open in ${esc(i.source ?? 'source')}</a>` : ''}${i.channel ? `<span>${esc(i.channel)}</span>` : ''}<span>${esc(i.role ?? '')}</span><span>${esc(i.status)}</span><span>${i.at ? esc(new Date(ms(i.at)).toLocaleString()) : ''}</span></div>` });
+    more: `<div class="line pre">${rich(i.summary)}</div>${i.reason ? `<div class="line"><b>Reason:</b> ${esc(i.reason)}</div>` : ''}${i.note ? `<div class="line"><b>Note:</b> ${rich(i.note)}</div>` : ''}<div class="links">${safeUrl(i.link) ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Open in ${esc(i.source ?? 'source')}</a>` : ''}${i.channel ? `<span>${esc(i.channel)}</span>` : ''}<span>${esc(i.role ?? '')}</span><span>${esc(i.status)}</span><span>${i.at ? esc(new Date(ms(i.at)).toLocaleString()) : ''}</span></div>` });
 }
 const TASK_HEAD = '<div class="thead"><span>Key</span><span>Task</span><span>Stage</span><span>Owner</span><span>Stuck</span><span>Next</span><span>Age</span></div>';
 function taskRow(t) {
@@ -390,9 +390,9 @@ function pipeHtml(p) {
     <div class="pipe-k">${keyRow}</div></section>`;
 }
 function hero(s, d) {
-  const agents = s.redo.length;
+  const agents = s.agentInbox.length + s.redo.length;
   return `<section class="hero"><h2>${greet()}, ${esc(s.owner)}. ${d.need ? `<em>${plural(d.need, 'thing needs', 'things need')} you.</em>` : 'Nothing needs you.'}${agents ? ` <small>${agents} more with the agents.</small>` : ''}</h2>
-    <p>${s.needs.length} in the inbox · ${d.blocked.length} blocked · ${d.moving} moving · ${d.shippedF.length} shipped ${F.days === 1 ? 'today' : `in ${F.days} days`} · ${plural(d.failed24, 'failed run')} in 24 h</p></section>`;
+    <p>${s.needs.length + s.agentInbox.length} in the inbox · ${d.blocked.length} blocked · ${d.moving} moving · ${d.shippedF.length} shipped ${F.days === 1 ? 'today' : `in ${F.days} days`} · ${plural(d.failed24, 'failed run')} in 24 h</p></section>`;
 }
 function shippedDays(list, idp) {
   const days = new Map();
@@ -411,7 +411,8 @@ const dayChips = () => `<span class="chips">${[1, 3, 7].map((n) => `<button clas
 
 function vOverview(s, d) {
   const needRows = s.needs.map(needRow);
-  const body = group('ov-n', 'Inbox', needRows, 5) + group('ov-b', 'Blocked tasks', d.blocked.map(taskRow), 3) + group('ov-r', 'With the agents (not counted)', s.redo.map(redoRow), 2);
+  const agentRows = [...s.agentInbox.map(needRow), ...s.redo.map(redoRow)];
+  const body = group('ov-n', 'Inbox', needRows, 5) + group('ov-b', 'Blocked tasks', d.blocked.map(taskRow), 3) + group('ov-r', 'With the agents (not counted)', agentRows, 2);
   return `<div class="top-row">${hero(s, d)}${pipeHtml(s.pipeline)}</div>
   <div class="cols">
     ${panel('Needs you', d.need, 'Tap a row for detail', body || empty('Nothing waits on you. The agents have it.'))}
@@ -423,12 +424,13 @@ function vNeeds(s, d) {
   for (const i of s.needs) { if (!byKind.has(i.kind)) byKind.set(i.kind, []); byKind.get(i.kind).push(i); }
   const order = [...byKind.keys()].sort((a, b) => Object.keys(KIND).indexOf(a) - Object.keys(KIND).indexOf(b));
   const groups = order.map((k) => group(`nk:${k}`, KIND[k]?.[0] ?? k, byKind.get(k).map(needRow), 6)).join('');
-  return `<div class="section-title"><h2>Needs you</h2><p>Items that wait on ${esc(s.owner)}: a drafted reply waits for your send; Done or Dismiss closes the item.</p></div>
+  const agentGroups = group('na', 'Inbox to triage', s.agentInbox.map(needRow), 6) + group('nr', 'Sent back by the reviewer', s.redo.map(redoRow), 6);
+  return `<div class="section-title"><h2>Needs you</h2><p>Draft replies and blocked tasks that are waiting for ${esc(s.owner)}.</p></div>
   <div class="cols">
     ${panel('Inbox', s.needs.length, 'grouped by kind · newest first', groups || empty('Nothing in the inbox.'))}
     <div class="stack">
       ${panel('Blocked tasks', d.blocked.length, 'stuck until someone decides', group('nb', 'Blocked', d.blocked.map(taskRow), 6, TASK_HEAD) || empty('No blocked task.'))}
-      ${panel('With the agents', s.redo.length, 'redo items, not counted', group('nr', 'Sent back by the reviewer', s.redo.map(redoRow), 6) || empty('No open redo item.'))}
+      ${panel('With the agents', s.agentInbox.length + s.redo.length, '', agentGroups || empty('No items with the agents.'))}
     </div>
   </div>`;
 }

@@ -72,7 +72,8 @@ export function dailyText(cfg, list, nowMs) {
   const line = (i) => `• ${keyOf(i)} ${short(i.title)} — ${owner(i)}${dueOf(i) && stageOf(cfg, i) !== 'live' ? ` · ${dueOf(i)}` : ''}`;
   const groups = [
     ['Ready to test', open.filter((i) => stageOf(cfg, i) === 'ready')],
-    ['In progress', open.filter((i) => !stageOf(cfg, i))],
+    ['In review', open.filter((i) => !stageOf(cfg, i) && loopCfg(cfg).reviewStates.includes(i.state))],
+    ['In progress', open.filter((i) => !stageOf(cfg, i) && !loopCfg(cfg).reviewStates.includes(i.state))],
     ['Live (last 3 days)', open.filter((i) => stageOf(cfg, i) === 'live' && nowMs - Date.parse(i.updated_at) < 3 * 86400e3)],
   ].filter(([, rows]) => rows.length);
   if (!groups.length) return null;

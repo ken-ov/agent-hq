@@ -45,13 +45,15 @@ function authorized(req, user, password) {
 
 export function snapshot(cfg) {
   const st = status(cfg);
+  const inbox = openItems();
   const lessons = (() => { try { return readFileSync(ws('lessons.md'), 'utf8').split('\n').filter((l) => l.startsWith('- ')).slice(-8).reverse(); } catch { return []; } })();
   return {
     owner: cfg.owner.name,
     // id -> display name for every person in the config, so the page shows <@U123> as @Name.
     names: Object.fromEntries([cfg.owner, ...Object.values(cfg.team)].flatMap((p) => Object.values(p.ids ?? {}).map((id) => [id, p.name]))),
     stopped: stopped(),
-    needs: openItems(),
+    needs: inbox.filter((item) => item.status === 'drafted'),
+    agentInbox: inbox.filter((item) => item.status === 'open'),
     tasks: tasks().sort((a, b) => b.mtime - a.mtime),
     redo: redoItems().filter((r) => r.status === 'open'),
     lessons,

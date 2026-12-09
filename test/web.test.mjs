@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { loadConfig } from '../src/core/config.mjs';
 import { createWebServer, isLocal } from '../src/web/server.mjs';
 import { init } from '../src/core/workspace.mjs';
+import { run } from '../src/core/store.mjs';
 
 const cfg = loadConfig();
 init();
@@ -44,4 +45,21 @@ test('isLocal: loopback without proxy headers only', () => {
   assert.ok(isLocal({ socket: { remoteAddress: '127.0.0.1' }, headers: {} }));
   assert.ok(!isLocal({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'cf-connecting-ip': '1.2.3.4' } }));
   assert.ok(!isLocal({ socket: { remoteAddress: '192.168.1.9' }, headers: {} }));
+});
+
+test('should show new tracker work with the agents when only a drafted reply needs the owner', async () => {
+  run(`INSERT INTO items (ref, id, kind, source, summary, status, at) VALUES
+    ('test:audit', 81, 'ask', 'tracker', 'Who can audit older payment schedules?', 'open', '2026-01-01'),
+    ('test:draft', 82, 'ask', 'tracker', 'Decision on rollout timing', 'drafted', '2026-01-01')`);
+  const s = await serve({});
+  try {
+    const response = await fetch(`${s.url}/api/snapshot`);
+    assert.equal(response.status, 200);
+    const snapshot = await response.json();
+    assert.deepEqual(snapshot.needs.map((item) => item.id), [82]);
+    assert.deepEqual(snapshot.agentInbox.map((item) => item.id), [81]);
+  } finally {
+    await s.close();
+    run('DELETE FROM items WHERE ref IN (?, ?)', 'test:audit', 'test:draft');
+  }
 });
