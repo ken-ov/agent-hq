@@ -88,18 +88,39 @@ function gatePasses(agent, cwd) {
   try { execSync(command, { cwd, stdio: 'ignore', timeout: 60e3 }); return true; } catch { return false; }
 }
 
-/** The prompt: core rules + expectations + the agent's procedure + why it runs + the brief. */
+// Each tool call re-reads the whole context, so the opening reads a session would make (the brief, the expectations, its procedure,
+// the full thread of the items it was started for) go into the prompt instead, and the session is told not to repeat them.
+// Measured on a live install: those opening and closing turns were 15-25% of all agent tokens.
+export const PREFLIGHT_NOTICE = 'Everything below (core rules, expectations, your procedure, the brief and the full context of the items this run is for) was read for you when the run started. Do not read them again with tool calls: every tool call re-reads the whole context. End with ONE `hq log` call.';
+const ITEM_CAP = 3000;
+
+/** The open inbox items for the agent's roles that changed since its previous job, each with its thread (at most 4). */
+export function triggerItems(agent, limit = 4) {
+  if (!agent.roles?.length) return '';
+  const last = get("SELECT max(created) AS at FROM jobs WHERE agent = ? AND status != 'queued'", agent.id)?.at ?? '';
+  const items = all(`SELECT * FROM items WHERE status = 'open' AND role IN (${agent.roles.map(() => '?').join(',')}) AND coalesce(updated, at) > ? ORDER BY coalesce(updated, at) DESC LIMIT ?`, ...agent.roles, last, limit);
+  return items.map((it) => {
+    const thread = it.thread ? all('SELECT author_name, author, text, at FROM messages WHERE source = ? AND thread = ? ORDER BY at', it.source, it.thread) : [];
+    const text = [`### #${it.id} [${it.role}/${it.kind}] ${it.who ?? ''} ${it.link ?? ''}`, String(it.summary ?? ''), ...thread.map((m) => `- ${m.at} ${m.author_name ?? m.author}: ${m.text}`)].join('\n');
+    return text.length > ITEM_CAP ? `${text.slice(0, ITEM_CAP)}\n… (cut; \`hq show ${it.id}\` for the rest)` : text;
+  }).join('\n\n');
+}
+
+/** The prompt: core rules + expectations + the agent's procedure + why it runs + the brief + the trigger items. */
 export function composePrompt(cfg, agent, reason) {
   const read = (p) => { const f = resolve(HOME, p); const g = resolve(ROOT, p); return existsSync(f) ? readFileSync(f, 'utf8') : existsSync(g) ? readFileSync(g, 'utf8') : ''; };
   const procedure = read(agent.prompt ?? `playbook/agents/${agent.id}.md`);
   if (!procedure) throw new Error(`agent ${agent.id}: no prompt file (${agent.prompt ?? `playbook/agents/${agent.id}.md`})`);
   const hq = `node ${join(ROOT, 'bin/hq.mjs')}`;
+  const items = triggerItems(agent);
   return [
+    PREFLIGHT_NOTICE,
     read('playbook/rules/core.md'),
     read('playbook/expectations.md'),
     procedure,
     `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id })}`,
+    items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');
 }
 

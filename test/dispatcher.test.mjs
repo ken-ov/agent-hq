@@ -99,6 +99,16 @@ test('the prompt carries the core rules, the procedure and the brief', () => {
   const p = composePrompt(base, base.agents[0], 'test');
   assert.match(p, /# triage/);
   assert.match(p, /## Brief/);
+  assert.match(p, /Do not read them again with tool calls/);
+});
+
+test('the prompt carries the new inbox items for the agent with their thread, so the session does not open them itself', async () => {
+  const { run: sql } = await import('../src/core/store.mjs');
+  sql(`INSERT OR REPLACE INTO items (ref, id, role, kind, source, who, summary, thread, status, at, updated) VALUES ('t:pf', 901, 'pm', 'ask', 'chat', 'Ana', 'Can we move the release?', 'th-pf', 'open', '2999-01-01', '2999-01-01')`);
+  sql(`INSERT INTO messages (source, id, thread, author_name, text, at) VALUES ('chat', 'm-pf', 'th-pf', 'Ana', 'Friday is too late for the client', '2999-01-01')`);
+  const p = composePrompt(base, { ...base.agents[0], id: 'pf-agent', prompt: base.agents[0].prompt ?? `playbook/agents/${base.agents[0].id}.md`, roles: ['pm'] }, 'test');
+  assert.match(p, /## Items this run is for[\s\S]*#901[\s\S]*Friday is too late for the client/);
+  sql("DELETE FROM items WHERE ref = 't:pf'"); sql("DELETE FROM messages WHERE thread = 'th-pf'");
 });
 
 test('a refused credential holds every start and keeps the job; the trace and tokens are stored on a finished job', async () => {

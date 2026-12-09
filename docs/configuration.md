@@ -106,6 +106,10 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
 
 It still waits in the queue while outside `hours`, while a usage limit holds, or while `maxSessions` are busy.
 
+## What a session starts with
+
+The prompt holds everything a session would otherwise read with its first tool calls: `playbook/rules/core.md`, `playbook/expectations.md`, the agent's procedure, why it runs, the brief, and the full thread of up to four inbox items (for its roles) that changed since its previous job. A note at the top tells the session not to read them again and to end with one `hq log` call. Every tool call re-reads the whole context, so an opening read costs a turn each time; on a live install the opening and closing turns were 15-25% of all agent tokens.
+
 ## The outcome judge
 
 Every finished model session (not idle gate checks) gets one verdict from a separate, tool-less model call: `moved | partial | noop | harm`, `worth` true/false, a cause, and one fix. Input = a dossier: why it started, minutes, tokens, the agent's own run report (a claim) and the runner's trace (state-changing commands, edited files, last words). Every quote the verdict cites must be in the dossier, else the verdict is kept as ungrounded and not counted. A call that fails for an outside reason (usage limit, network) is retried on the next pass.
