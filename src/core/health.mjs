@@ -61,6 +61,13 @@ export function attention(cfg, now = Date.now()) {
   if (limit && Date.parse(limit) > now) out.push({ kind: 'limit', text: `usage limit until ${new Date(limit).toLocaleString('sv').slice(0, 16)}: no session starts` });
   const auth = parse(kv('auth:error'));
   if (auth) out.push({ kind: 'auth', text: `the runner refused its credential ("${auth.message}"): set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in .env, then hq resume` });
+  // A redo item several runs could not close: the dispatcher spaces its retries out (dispatcher.mjs redoWaitMin); a person decides.
+  const redo = Object.groupBy(redoItems().filter((r) => r.status === 'open'), (r) => r.to);
+  for (const [to, items] of Object.entries(redo)) {
+    const ids = items.map((r) => r.id).join(', ');
+    const n = get('SELECT count(*) AS n FROM jobs WHERE agent = ? AND reason = ?', to, `redo ${ids}`).n;
+    if (n >= 3) out.push({ kind: 'redo', text: `${to}: ${n} runs did not close ${ids}; retries now wait longer each time. Rewrite the item or close it (hq redo close)` });
+  }
   for (const a of agentsHealth(cfg, now)) {
     if (a.failsInRow >= 2) out.push({ kind: 'failing', text: `${a.id}: last ${a.failsInRow} runs failed` });
   }

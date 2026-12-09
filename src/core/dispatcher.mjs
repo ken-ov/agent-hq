@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { ROOT, HOME } from './config.mjs';
 import { all, get, run, kv } from './store.mjs';
 import { derive, waitingThreads } from './inbox.mjs';
-import { sourceOk, sourceFailed } from './board.mjs';
+import { sourceOk, sourceFailed, releaseOwner } from './board.mjs';
 import { brief } from './brief.mjs';
 import { stopped, redoItems, logRun } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
@@ -28,6 +28,11 @@ const safe = (fn) => { try { return fn(); } catch { return undefined; } };
 const nowIso = () => new Date().toISOString();
 export const AUTH_HOLD_MIN = 30;
 export const REVIEW_BATCH = 5; export const REVIEW_HOLD_MIN = 180;
+export const REDO_WAIT_MIN = 30; export const REDO_WAIT_MAX_MIN = 24 * 60;
+/** Pure: minutes a redo run waits after the agent's last job, given how many runs already had the same open items. */
+export const redoWaitMin = (tries) => Math.min(REDO_WAIT_MIN * 2 ** Math.max(0, tries - 1), REDO_WAIT_MAX_MIN);
+/** Is the process alive? (EPERM = alive, owned by someone else) */
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 /** Pure: the runner said its credential is missing or refused -> a short reason, else null. */
 export function authError(output = '') {
   const m = String(output).match(/Not logged in|Invalid API key|invalid x-api-key|authentication_error|OAuth token (?:has )?expired|Credit balance is too low/i);
@@ -51,8 +56,13 @@ export function inHours(hours, d = new Date()) {
 export function reasonFor(cfg, agent, d = new Date()) {
   const last = get('SELECT max(created) AS at FROM jobs WHERE agent = ?', agent.id)?.at ?? '';
   const redo = redoItems().filter((r) => r.status === 'open' && r.to === agent.id);
-  // Redo items wait 30 min after a run, so an item the agent could not close does not restart it every tick.
-  if (redo.length && (!last || d - new Date(last) >= 30 * 60e3)) return `redo ${redo.map((r) => r.id).join(', ')}`;
+  // Redo items wait after a run, so an item the agent could not close does not restart it every tick. Each run for the same open
+  // items doubles the wait (30 min, 1 h, 2 h ... a day): an item nobody can close costs a few sessions, not 48 a day.
+  if (redo.length) {
+    const reason = `redo ${redo.map((r) => r.id).join(', ')}`;
+    const tries = get('SELECT count(*) AS n FROM jobs WHERE agent = ? AND reason = ?', agent.id, reason).n;
+    if (!last || d - new Date(last) >= redoWaitMin(tries) * 60e3) return reason;
+  }
   if (agent.roles?.length) {
     const marks = agent.roles.map(() => '?').join(',');
     const fresh = get(`SELECT count(*) AS n FROM items WHERE status = 'open' AND role IN (${marks}) AND updated > ?`, ...agent.roles, last).n;
@@ -76,9 +86,9 @@ export function reasonFor(cfg, agent, d = new Date()) {
     const keys = safe(() => idleNoBlocker(liveReport(cfg, d.getTime())).map((x) => x.key)) ?? [];
     if (keys.length) return `team-notes ${keys.join(',')}`;
   }
-  for (const slot of agent.at ?? []) {
-    if (hhmm(d) >= slot && !kv(`slot:${agent.id}:${today}:${slot}`)) return `slot ${slot}`;
-  }
+  // The newest due slot: a dispatcher that was down over three slots owes one session, not three in a row (plan marks the earlier ones).
+  const slot = [...(agent.at ?? [])].sort().filter((t) => hhmm(d) >= t && !kv(`slot:${agent.id}:${today}:${t}`)).at(-1);
+  if (slot) return `slot ${slot}`;
   // The cadence clock counts from the last cadence job, not any job: redo, inbox and team-notes runs each pushed it back, and a
   // builder ran all day without one cadence (coding) run.
   const lastCadence = get("SELECT max(created) AS at FROM jobs WHERE agent = ? AND reason LIKE 'cadence%'", agent.id)?.at ?? '';
@@ -154,10 +164,11 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     for (const agent of cfg.agents) {
       if (agent.enabled === false) continue;
       if (get("SELECT 1 FROM jobs WHERE agent = ? AND status IN ('queued', 'running')", agent.id)) continue;
-      const reason = reasonFor(cfg, agent, d);
+      // One agent's bad config or data never stops the planning of the others.
+      let reason; try { reason = reasonFor(cfg, agent, d); } catch (e) { log(`plan ${agent.id} failed: ${e.message}`); continue; }
       if (!reason) continue;
       const slot = reason.match(/^slot (\S+)/)?.[1];
-      if (slot) kv(`slot:${agent.id}:${localDay(d)}:${slot}`, 1);
+      if (slot) for (const t of agent.at ?? []) if (t <= slot) kv(`slot:${agent.id}:${localDay(d)}:${t}`, 1);
       if (reason.startsWith('team-notes ')) kv(`team-notes:${agent.id}`, localDay(d));
       if (reason.startsWith('cadence') && !gatePasses(agent, cwd)) {
         run("INSERT INTO jobs (agent, reason, status, created, ended) VALUES (?, ?, 'idle', ?, ?)", agent.id, `${reason}; gate: no work`, nowIso(), nowIso());
@@ -173,7 +184,11 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
   function finish(job, agent, { code, output, trace }, sid) {
     clearTimeout(sessions.get(job.id)?.timer);
     sessions.delete(job.id);
-    const said = `${output}\n${trace?.last ?? ''}`;
+    // The session is over, whatever follows: it holds no claim (a claim left behind refused every other agent until it expired).
+    safe(() => releaseOwner(agent.id));
+    // A usage limit or a refused credential is what the session ended on, so only its last words are read: the whole output also
+    // holds everything the agent read ("we hit the vendor's rate limit"), and that held every agent for an hour and reran the job.
+    const said = lastWords(output, trace);
     const reset = runner.limitReset(said);
     if (reset) {
       kv('limit:until', reset.toISOString());
@@ -217,16 +232,31 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     const started = [];
     const queued = all("SELECT * FROM jobs WHERE status = 'queued' AND not_before <= ? ORDER BY id", nowIso());
     for (const job of queued) {
-      if (sessions.size >= (cfg.runner.maxSessions ?? 2)) break;
+      // Counted in the store, not in this process: `hq tick` beside `hq run` shares the one cap.
+      if (get("SELECT count(*) AS n FROM jobs WHERE status = 'running'").n >= (cfg.runner.maxSessions ?? 2)) break;
       const agent = cfg.agents.find((a) => a.id === job.agent);
       if (!agent) { run("UPDATE jobs SET status = 'dropped', ended = ? WHERE id = ?", nowIso(), job.id); continue; }
       if (!inHours(agent.hours)) continue;
-      const prompt = composePrompt(cfg, agent, job.reason);
       const startedAt = nowIso();
-      const sid = safe(() => sess.started({ job: job.id, agent: agent.id, reason: job.reason, prompt, startedAt })) ?? null;
-      const session = runner.start({ agent, prompt, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME }, onLine: sid ? (l) => safe(() => sess.append(sid, l)) : undefined });
+      // Take the job in one statement: of two dispatchers that both read it as queued, one gets it.
+      if (!run("UPDATE jobs SET status = 'running', started = ?, pid = NULL WHERE id = ? AND status = 'queued'", startedAt, job.id).changes) continue;
+      let sid = null; let session;
+      try {
+        const prompt = composePrompt(cfg, agent, job.reason);
+        sid = safe(() => sess.started({ job: job.id, agent: agent.id, reason: job.reason, prompt, startedAt })) ?? null;
+        session = runner.start({ agent, prompt, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME }, onLine: sid ? (l) => safe(() => sess.append(sid, l)) : undefined });
+      } catch (e) {
+        // A job that cannot start (no prompt file, the runner is not installed) fails alone and says why; it used to throw out of
+        // the loop, so every tick stopped at the same job and nothing behind it ever started.
+        const summary = `could not start: ${e.message}`;
+        run("UPDATE jobs SET status = 'failed', ended = ?, pid = NULL WHERE id = ?", nowIso(), job.id);
+        safe(() => logRun({ agent: agent.id, result: 'failed', started: startedAt, summary, body: summary }));
+        safe(() => sess.ended(sid ?? `q${job.id}`, { code: 1, result: 'failed', summary }));
+        log(`${agent.id} job #${job.id} ${summary}`);
+        continue;
+      }
       if (sid) safe(() => sess.upsertSession({ id: sid, pid: session.pid ?? null }));
-      run("UPDATE jobs SET status = 'running', started = ?, pid = ? WHERE id = ?", startedAt, session.pid ?? null, job.id);
+      run('UPDATE jobs SET pid = ? WHERE id = ?', session.pid ?? null, job.id);
       const timer = setTimeout(() => { log(`timeout: killing ${agent.id}`); if (sid) killedBy.add(sid); session.kill(); }, (agent.timeoutMin ?? cfg.runner.timeoutMin ?? 60) * 60e3);
       timer.unref?.();
       sessions.set(job.id, { session, timer });
@@ -236,22 +266,38 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     return started;
   }
 
-  /** Jobs marked running by a dispatcher that died: back to the queue. */
+  /**
+   * Jobs marked running that no live session backs (their dispatcher died): back to the queue, or done when the agent logged its
+   * run before the dispatcher went. A job whose session process is alive belongs to another dispatcher on the same store (`hq tick`
+   * from cron beside `hq run`, or the previous tick still waiting for its session): requeueing it started the same job twice.
+   * Past the agent's time limit nobody is coming back for it. Runs at start-up and on every tick.
+   */
   function recover() {
-    safe(() => sess.recoverSessions());
-    const n = run("UPDATE jobs SET status = 'queued', pid = NULL WHERE status = 'running'").changes;
+    let n = 0;
+    for (const j of all("SELECT * FROM jobs WHERE status = 'running'")) {
+      if (sessions.has(j.id)) continue;
+      const age = Date.now() - Date.parse(j.started);
+      const limitMin = (cfg.agents.find((a) => a.id === j.agent)?.timeoutMin ?? cfg.runner.timeoutMin ?? 60) + 5;
+      if (age < limitMin * 60e3 && (j.pid ? alive(j.pid) : age < 60e3)) continue; // no pid yet = being started right now
+      const logged = get('SELECT 1 FROM runs WHERE agent = ? AND ended >= ?', j.agent, j.started);
+      if (!run(`UPDATE jobs SET status = ?, ended = ?, pid = NULL WHERE id = ? AND status = 'running'`, logged ? 'done' : 'queued', logged ? nowIso() : null, j.id).changes) continue;
+      safe(() => sess.recoverSessions(j.id));
+      if (!logged) n++;
+    }
     if (n) log(`requeued ${n} job(s) left running by a previous dispatcher`);
   }
 
   async function tick() {
     if (stopped()) return { stopped: true };
+    recover();
     syncing ??= sync().finally(() => { syncing = null; });
     const synced = await syncing;
-    const inbox = derive(cfg);
+    // A rule that throws leaves the inbox as it was (stale, not emptied): the agents still plan and start on what is known.
+    let inbox = null; try { inbox = derive(cfg); } catch (e) { log(`derive failed: ${e.message}`); }
     const planned = plan();
     const started = start();
     // The answered judge: a small model reads the conversations behind open and unsure asks, beside the agents, one pass at a time.
-    if (!answering && answeredDue(cfg, runner)) {
+    if (!answering && safe(() => answeredDue(cfg, runner))) {
       kv('answered:last', nowIso());
       answering = judgeAnswered(cfg, runner, { log }).catch((e) => log(`answered judge failed: ${e.message}`)).finally(() => { answering = null; });
     }
@@ -265,7 +311,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       informing = stakeholderQueue(cfg, adapters).then((n) => n && log(`stakeholder loop: ${n} post(s) queued or sent`)).catch((e) => log(`stakeholder loop failed: ${e.message}`)).finally(() => { informing = null; });
     }
     // The outcome judge runs beside the agents, never blocking a tick, one pass at a time.
-    if (!judging && judgeDue(cfg, runner)) {
+    if (!judging && safe(() => judgeDue(cfg, runner))) {
       kv('judge:last', nowIso());
       // A change the evolve agent made that the numbers say made things worse: a revert order, done first next run.
       try { for (const c of orderReverts(cfg)) log(`evolve: ${c} measured worse -> revert ordered`); } catch (e) { log(`evolve check failed: ${e.message}`); }

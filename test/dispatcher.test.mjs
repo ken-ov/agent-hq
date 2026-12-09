@@ -7,7 +7,8 @@ import { loadConfig, HOME } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
 import { createDispatcher, reasonFor, inHours, composePrompt } from '../src/core/dispatcher.mjs';
 import { get, all, kv } from '../src/core/store.mjs';
-import { init, logRun } from '../src/core/workspace.mjs';
+import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
+import { claim, claims } from '../src/core/board.mjs';
 
 const base = loadConfig();
 mkdirSync(join(HOME, 'playbook/agents'), { recursive: true });
@@ -81,7 +82,7 @@ test('slots fire once per day', () => {
 });
 
 test('a usage limit requeues the job and stops all starts until the reset', async () => {
-  const cfg = { ...base, agents: [{ id: 'nightly', every: 1 }] };
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 1 }, { id: 'slotted' }] };
   const runner = fakeRunner('Claude usage limit reached', 1);
   const d = createDispatcher({ cfg, runner });
   kv('limit:until', null);
@@ -92,7 +93,12 @@ test('a usage limit requeues the job and stops all starts until the reset', asyn
   await new Promise((r) => setImmediate(r));
   assert.equal(get("SELECT status FROM jobs WHERE agent = 'nightly'").status, 'queued');
   assert.ok(Date.parse(kv('limit:until')) > Date.now());
+  // The hold itself, not the requeued job's own not_before: a job of another agent that is due now does not start either.
+  all("INSERT INTO jobs (agent, reason, status, created, not_before) VALUES ('slotted', 'slot 00:00', 'queued', '2020-01-01', '2020-01-01')");
+  assert.equal(get("SELECT count(*) AS n FROM jobs WHERE status = 'queued' AND not_before <= ?", new Date().toISOString()).n, 1);
   assert.deepEqual(d.start(), []);
+  kv('limit:until', null);
+  assert.deepEqual(d.start().map((x) => x.agent), ['slotted']);
 });
 
 test('the prompt carries the core rules, the procedure and the brief', () => {
@@ -156,4 +162,117 @@ test('the cadence clock counts from the last cadence job: other jobs do not push
   all(`INSERT INTO jobs (agent, reason, status, created, ended) VALUES ('nightly', 'cadence every 60 min', 'done', '${t(90)}', '${t(80)}')`);
   all(`INSERT INTO jobs (agent, reason, status, created, ended) VALUES ('nightly', 'redo r1', 'done', '${t(10)}', '${t(5)}')`);
   assert.match(reasonFor(cfg, cfg.agents[0]) ?? '', /^cadence/);
+});
+
+const fresh = async () => { const { run: sql } = await import('../src/core/store.mjs'); sql('DELETE FROM jobs'); kv('limit:until', null); kv('auth:until', null); return sql; };
+
+test('a job that cannot start fails alone: the jobs behind it still start', async () => {
+  await fresh();
+  const cfg = { ...base, runner: { ...base.runner, maxSessions: 2 }, agents: [{ id: 'noprompt', every: 1 }, { id: 'nightly', every: 1 }] };
+  const runner = fakeRunner();
+  const d = createDispatcher({ cfg, runner });
+  assert.equal(d.plan().length, 2);
+  assert.deepEqual(d.start().map((s) => s.agent), ['nightly']);
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'noprompt'").status, 'failed');
+  assert.match(get("SELECT summary FROM runs WHERE agent = 'noprompt' AND result = 'failed'").summary, /could not start: .*no prompt file/);
+  runner.started.at(-1).end();
+  await new Promise((r) => setImmediate(r));
+});
+
+test('two dispatchers on one store: a live session is not requeued, the session cap counts both, a dead one is reaped', async () => {
+  const sql = await fresh();
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 1 }, { id: 'slotted', every: 1 }] };
+  const r1 = fakeRunner(); const r2 = fakeRunner();
+  const d1 = createDispatcher({ cfg, runner: r1 }); const d2 = createDispatcher({ cfg, runner: r2 });
+  assert.equal(d1.plan().length, 2);
+  assert.deepEqual(d1.start().map((s) => s.agent), ['nightly']); // maxSessions 1; the fake session's pid 1 is alive
+  d2.recover();
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'nightly'").status, 'running');
+  assert.deepEqual(d2.start(), []);
+  assert.equal(r2.started.length, 0);
+  // Its process is gone and it logged nothing: back to the queue.
+  sql("UPDATE jobs SET pid = 999999999 WHERE agent = 'nightly'");
+  d2.recover();
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'nightly'").status, 'queued');
+  // Its process is gone but the agent logged its run: the work is done, it is not run a second time.
+  sql("UPDATE jobs SET status = 'running', pid = 999999999, started = ? WHERE agent = 'nightly'", minutesAgo(10));
+  logRun({ agent: 'nightly', result: 'done', summary: 'shipped' });
+  d2.recover();
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'nightly'").status, 'done');
+  r1.started[0].end();
+  await new Promise((r) => setImmediate(r));
+});
+
+test('slots missed while the dispatcher was down: the newest one runs, the earlier ones do not run after it', async () => {
+  await fresh();
+  const cfg = { ...base, agents: [{ id: 'slotted', at: ['08:00', '12:00', '16:00'] }] };
+  const at = new Date(2026, 0, 5, 18, 0);
+  assert.equal(reasonFor(cfg, cfg.agents[0], at), 'slot 16:00');
+  const d = createDispatcher({ cfg, runner: fakeRunner() });
+  assert.deepEqual(d.plan(at).map((p) => p.reason), ['slot 16:00']);
+  all("UPDATE jobs SET status = 'done' WHERE agent = 'slotted'");
+  assert.deepEqual(d.plan(at), []);
+});
+
+test('a redo item the agent cannot close is retried with a doubling wait, not every 30 min for ever', async () => {
+  const sql = await fresh();
+  const agent = { id: 'redoer' };
+  const cfg = { ...base, agents: [agent] };
+  const id = redoAdd('redoer', 'the fix has no test');
+  assert.equal(reasonFor(cfg, agent), `redo ${id}`);
+  const ran = (minAgo) => sql("INSERT INTO jobs (agent, reason, status, created) VALUES ('redoer', ?, 'done', ?)", `redo ${id}`, minutesAgo(minAgo));
+  ran(31);
+  assert.equal(reasonFor(cfg, agent), `redo ${id}`); // first retry after 30 min
+  ran(31);
+  assert.equal(reasonFor(cfg, agent), null); // two runs did not close it: the next waits 60 min
+  assert.equal(reasonFor(cfg, agent, new Date(Date.now() + 30 * 60e3)), `redo ${id}`);
+  for (let i = 0; i < 8; i++) ran(31);
+  assert.equal(reasonFor(cfg, agent, new Date(Date.now() + 23 * 3600e3)), null);
+  assert.equal(reasonFor(cfg, agent, new Date(Date.now() + 24 * 3600e3)), `redo ${id}`); // never more than a day apart
+});
+
+test('a session that ends holds no claim: the next agent is not refused for hours', async () => {
+  await fresh();
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 1 }] };
+  const runner = fakeRunner();
+  const d = createDispatcher({ cfg, runner });
+  d.plan(); d.start();
+  assert.equal(claim('K-1', 'nightly', { what: 'the fix' }).ok, true);
+  assert.equal(claim('K-2', 'owner').ok, true);
+  assert.equal(claim('K-1', 'triage').ok, false);
+  runner.started.at(-1).end();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(claims().map((c) => c.key), ['K-2']);
+  assert.equal(claim('K-1', 'triage').ok, true);
+});
+
+test('a session that only mentions a rate limit or an API key in its work is not a usage limit or a refused credential', async () => {
+  await fresh();
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 1 }] };
+  const noise = `${'reading the thread: we hit the rate limit of the vendor, resets 9am; they saw Invalid API key\n'.repeat(3)}${'line\n'.repeat(30)}`;
+  const runner = { ...fakeRunner(), limitReset: (out) => (/rate limit/.test(out) ? new Date(Date.now() + 36e5) : null),
+    start: () => ({ pid: 1, done: Promise.resolve({ code: 0, output: noise, trace: { last: 'closed the item', tokens: { weighted: 10 } } }), kill() {} }) };
+  const d = createDispatcher({ cfg, runner });
+  d.plan(); d.start();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(get("SELECT status FROM jobs WHERE agent = 'nightly'").status, 'done');
+  assert.equal(kv('limit:until'), null);
+  assert.equal(kv('auth:until'), null);
+});
+
+test('a failing inbox rule does not stop the agents: the tick still plans and starts on the inbox it has', async () => {
+  const sql = await fresh();
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 1 }] };
+  const logged = [];
+  const runner = fakeRunner();
+  const d = createDispatcher({ cfg, runner, log: (m) => logged.push(m) });
+  sql('ALTER TABLE alerts RENAME TO alerts_gone');
+  try {
+    const r = await d.tick();
+    assert.deepEqual(r.started.map((s) => s.agent), ['nightly']);
+    assert.equal(r.inbox, null);
+    assert.ok(logged.some((m) => /derive failed: .*alerts/.test(m)));
+  } finally { sql('ALTER TABLE alerts_gone RENAME TO alerts'); }
+  runner.started.at(-1).end();
+  await new Promise((r) => setImmediate(r));
 });

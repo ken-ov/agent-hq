@@ -95,8 +95,8 @@ export function appendText(id, text) {
 }
 export const forget = (id) => counters.delete(id);
 
-/** A dispatcher that died left sessions in-process: they are failed, their jobs go back to the queue. */
-export const recoverSessions = () => run("UPDATE sessions SET status = 'failed', ended_at = ?, summary = coalesce(summary, 'dispatcher stopped while it ran') WHERE status = 'in-process'", now()).changes;
+/** A dispatcher that died left sessions in-process: they are failed, their jobs go back to the queue (`job` = only that job's). */
+export const recoverSessions = (job = null) => run("UPDATE sessions SET status = 'failed', ended_at = ?, summary = coalesce(summary, 'dispatcher stopped while it ran') WHERE status = 'in-process' AND (? IS NULL OR job_id = ?)", now(), job, job).changes;
 
 export function list(limit = 600) {
   const rows = all(`SELECT s.id, s.routine, s.status, s.reason, s.summary, s.result, s.created_at, s.started_at, s.ended_at, s.job_id,
