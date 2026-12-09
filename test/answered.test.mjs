@@ -166,3 +166,22 @@ test('an unsure comment and an unsure mail stay hidden until read: settled is do
   derive(cfg);
   assert.equal(item('mail:demo:um1').status, 'done');
 });
+
+test('an answer that is not a verdict is stored with what was read: the same conversation is not sent to the model again every pass', async () => {
+  s.message({ id: 'bad1', channel: '#team', author: 'u-alice', text: '<@u-owner> which bucket holds the exports?', mentions: [O], at: minutesAgo(9) });
+  s.message({ id: 'bad2', channel: '#team', thread: 'bad1', author: O, text: 'ok, let me check', at: minutesAgo(8) });
+  derive(cfg);
+  assert.equal(item('ask:demo:bad1').status, 'unsure');
+  let calls = 0;
+  const runner = { ask: async ({ input }) => { if (!/>>> ASK[^\n]*which bucket/.test(input)) return { text: JSON.stringify({ waiting: true, why: 'x', quote: 'x', confidence: 0.9 }) }; calls++; return { text: 'I think it is probably answered.' }; } };
+  const first = await judgeAnswered(cfg, runner);
+  assert.equal(first.read.find((r) => r.ref === 'ask:demo:bad1').action, 'error');
+  assert.equal(calls, 1);
+  assert.equal(item('ask:demo:bad1').status, 'open'); // a guess never ends in silence
+  await judgeAnswered(cfg, runner); await judgeAnswered(cfg, runner);
+  assert.equal(calls, 1);
+  // The conversation changed: it is read again.
+  s.message({ id: 'bad3', channel: '#team', thread: 'bad1', author: 'u-alice', text: 'any news?', at: minutesAgo(1) });
+  await judgeAnswered(cfg, runner);
+  assert.equal(calls, 2);
+});

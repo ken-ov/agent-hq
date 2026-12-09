@@ -134,7 +134,13 @@ export async function judgeAnswered(cfg, runner, { dry = false, log = () => {} }
     const a = await runner.ask({ system, input: c.input, model: opts.model });
     if (a.error) { out.push({ ref: it.ref, action: 'error', why: a.error }); if (/limit|overloaded|timed? ?out|ETIMEDOUT|ENOENT|Not logged in|API key/i.test(a.error)) break; continue; }
     const r = parseVerdict(a.text, c.text);
-    if (!r.ok) { out.push({ ref: it.ref, action: 'error', why: r.error }); continue; }
+    if (!r.ok) {
+      // The model answered, but not with a verdict. The item stays (an unsure one opens) and the reading is stored, so the same
+      // conversation is not sent again every pass: without the row it cost one call per item every `everyMin`, for ever.
+      if (unsure) promote(it.ref, `${opts.model} gave no usable verdict`);
+      upsert('answered', { ref: it.ref, hash: c.hash, waiting: 1, closed: 0, why: `no usable verdict: ${r.error}`.slice(0, 240), quote: '', confidence: 0, model: opts.model, at: new Date().toISOString() }, 'ref');
+      out.push({ ref: it.ref, action: 'error', why: r.error }); continue;
+    }
     let v = r.verdict; let model = opts.model;
     if (!v.close && v.confidence < MIN_CONFIDENCE && opts.escalate && opts.escalate !== opts.model) { // the small model is not sure: the bigger one reads it once
       const b = await runner.ask({ system, input: c.input, model: opts.escalate });
