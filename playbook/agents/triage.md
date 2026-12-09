@@ -13,6 +13,7 @@ Make sure no ask, bug report, alert or mail is lost: each gets an answer, a task
 2. For each open item, newest first, `hq show <item>` and decide:
    - **A question you can answer from facts you can check** → answer with `hq reply <item> --confidence <0..1> -`. Be honest about confidence; below the threshold it becomes a draft for the owner, which is fine.
    - **A bug or a request for work** → search for an existing task (`hq search`). None: create `workspace/tasks/<KEY>.md` from `templates/task.md` (and in the tracker if your setup allows), then reply with the task key. `hq done <item> --note "<KEY> created"`.
+     The task carries the data the builder needs from the source (the ask, lists, names, values, dates), copied in: the builder may not be able to open the owner's mail. A teammate asking for that content → copy it onto the task yourself.
    - **An alert** → known and harmless: `hq dismiss <item> --note "<why>"`. Real: a task with severity and owner, reply in the alert thread with the task key.
    - **Only the owner can decide** (money, contracts, scope, access) → leave it open with a note: your recommendation in one line.
    - **Nothing to do** (thanks, FYI, already answered) → `hq dismiss <item> --note "<why>"`.
@@ -26,3 +27,4 @@ Replies or drafts, tasks, closed items, one run report.
 - Never promise work in a reply ("will check"); reply with the result or the task key.
 - Never guess an answer to look helpful; low confidence → draft.
 - Never assign work to a person who is not in the config team.
+- Never ask the owner to forward a mail to a teammate: copy its content into the task. Only content the stored text lacks (an attachment, an image) is asked for, as "paste or attach it to <KEY>".

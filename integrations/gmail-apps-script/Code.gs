@@ -6,11 +6,15 @@ const MAX = 50;
 const BODY_MAX = 6000;
 
 // Newest message text without the quoted history, so a reply reads as itself.
+// A forward is the exception: its "> " lines are the content (a forwarded list was once dropped and an agent
+// asked the owner to forward the mail). Keep them without the "> ", and keep column breaks as " | ".
 function bodyOf(m) {
   const lines = m.getPlainBody().split(/\r?\n/);
   const cut = lines.findIndex((l) => /^On .+wrote:\s*$/.test(l) || /^-{2,} ?Original Message/i.test(l));
-  return (cut > 0 ? lines.slice(0, cut) : lines).filter((l) => !/^>/.test(l))
-    .join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, BODY_MAX);
+  const kept = cut > 0 ? lines.slice(0, cut) : lines;
+  const forward = kept.some((l) => /^-{2,} ?Forwarded message/i.test(l));
+  return (forward ? kept.map((l) => l.replace(/^>+ ?/, '')) : kept.filter((l) => !/^>/.test(l)))
+    .join('\n').replace(/(\S)[ \t]{3,}(?=\S)/g, '$1 | ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, BODY_MAX);
 }
 
 function sha256(s) {
