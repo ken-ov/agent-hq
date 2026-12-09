@@ -62,16 +62,16 @@ export function taskDone(key, line, at = new Date()) {
 }
 
 /** One run report: workspace/runs/<agent>/<stamp>.md + a row in the store. Body is capped at 30 lines on purpose. */
-export function logRun({ id, agent, result, summary = '', body = '', started, ended = new Date().toISOString() }) {
+export function logRun({ id, agent, result, summary = '', body = '', started, ended = new Date().toISOString(), task = null }) {
   if (!['done', 'partial', 'idle', 'failed', 'stopped'].includes(result)) throw new Error('result must be done|partial|idle|failed|stopped');
   const lines = body.trim().split('\n');
   if (lines.length > 30) throw new Error(`run report has ${lines.length} lines; keep it to 30 (what was done, evidence, next)`);
   const stamp = ended.slice(0, 16).replace(/[:T]/g, (c) => (c === 'T' ? '-' : ''));
   mkdirSync(ws('runs', agent), { recursive: true });
-  const file = ws('runs', agent, `${stamp}.md`);
+  const file = ws('runs', agent, `${stamp}${task ? `-${task}` : ''}.md`); // parallel task sessions of one agent write apart
   writeFileSync(file, `# ${agent} · ${result} · ${ended.slice(0, 16).replace('T', ' ')}\n\n${summary ? `${summary}\n\n` : ''}${body.trim()}\n`);
-  const runId = id ?? `${agent}-${stamp}`;
-  upsert('runs', { id: runId, agent, started: started ?? ended, ended, result, summary: summary || lines[0]?.slice(0, 200) || '', file }, 'id');
+  const runId = id ?? `${agent}-${stamp}${task ? `-${task}` : ''}`;
+  upsert('runs', { id: runId, agent, task, started: started ?? ended, ended, result, summary: summary || lines[0]?.slice(0, 200) || '', file }, 'id');
   return { id: runId, file };
 }
 

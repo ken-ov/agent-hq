@@ -72,6 +72,8 @@ const f = flags(rest);
 const stdin = async () => { const c = []; for await (const x of process.stdin) c.push(x); return Buffer.concat(c).toString('utf8'); };
 const print = (x) => console.log(typeof x === 'string' ? x : JSON.stringify(x, null, 2));
 const die = (msg, code = 1) => { console.error(msg); process.exit(code); };
+// Who holds a claim: the agent, or `<agent>@<KEY>` in a task session (HQ_TASK), so parallel sessions of one agent never share claims.
+const me = () => (process.env.HQ_AGENT && process.env.HQ_TASK ? `${process.env.HQ_AGENT}@${process.env.HQ_TASK}` : process.env.HQ_AGENT);
 
 async function context() {
   const cfg = loadConfig();
@@ -271,11 +273,11 @@ const commands = {
   },
   async claim() {
     const { claim } = await import('../src/core/board.mjs');
-    const r = claim(f._[0] ?? die('usage: hq claim <KEY>'), f.owner ?? process.env.HQ_AGENT ?? 'owner', { what: f.what, hours: Number(f.hours ?? 4) });
+    const r = claim(f._[0] ?? die('usage: hq claim <KEY>'), f.owner ?? me() ?? 'owner', { what: f.what, hours: Number(f.hours ?? 4) });
     print(r.ok ? `claimed ${f._[0]}` : `HELD by ${r.holder} until ${r.until} (${r.what}): do not work it in parallel`);
     if (!r.ok) process.exit(1);
   },
-  async release() { const { release } = await import('../src/core/board.mjs'); print(release(f._[0], f.owner ?? process.env.HQ_AGENT ?? null) ? `released ${f._[0]}` : 'no claim held'); },
+  async release() { const { release } = await import('../src/core/board.mjs'); print(release(f._[0], f.owner ?? me() ?? null) ? `released ${f._[0]}` : 'no claim held'); },
   async status() {
     const { status } = await import('../src/core/board.mjs');
     const s = status(loadConfig());
@@ -294,7 +296,7 @@ const commands = {
     const agent = f.agent ?? process.env.HQ_AGENT ?? die('hq log needs --agent');
     // The auditor's run is done only when its audit closed: every census row has a verdict (src/core/audit.mjs).
     if (agent === 'auditor' && f.result === 'done' && !(await import('../src/core/audit.mjs')).stateOf().closed) die('hq log: the audit is not closed. `hq audit close` lists the rows with no verdict; rule on them, or log --result partial and name the rows you could not judge');
-    print(logRun({ agent, result: f.result ?? die('hq log needs --result'), summary: f.summary ?? '', body: f.stdin ? await stdin() : '' }));
+    print(logRun({ agent, task: process.env.HQ_TASK || null, result: f.result ?? die('hq log needs --result'), summary: f.summary ?? '', body: f.stdin ? await stdin() : '' }));
   },
   async lesson() { const { lesson } = await import('../src/core/workspace.mjs'); lesson(f._.join(' ') || die('usage: hq lesson "<text>"'), process.env.HQ_AGENT ?? 'owner'); print('lesson recorded'); },
   async redo() {

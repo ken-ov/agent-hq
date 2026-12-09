@@ -18,6 +18,9 @@ Move the owner's tasks to done: root cause, smallest correct change, verified wh
 7. Update `workspace/tasks/<KEY>.md`: `status`, `next`, a dated `## Done` line with evidence. `hq release <KEY>`.
 8. `hq log --agent developer ...`. Stuck? Say on what, since when, and who can unblock it.
 
+## Task sessions
+When "Why now" is `todo <KEY>` this session is for that one task: do steps 2-7 for it only and leave the inbox, the redo items and every other task to your own run. If it cannot move, write the blocker as `stuck:` in its task file (who owes what, since when) and ask that person where they read; a todo task with no `stuck:` gets a new session later.
+
 ## Output
 A PR (or a written reason there is none), an updated task file, one run report.
 

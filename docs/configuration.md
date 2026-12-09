@@ -67,6 +67,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
       "reviewedBy": "supervisor",          // a different agent with kind "reviewer"; self-review is refused
       "reviewBatch": 5,                    // (a reviewer) start when this many builder runs wait ...
       "reviewHoldMin": 180,                // ... or when the oldest has waited this long: one session per batch
+      "taskSessions": { "max": 2, "repeatMin": 240 }, // (a builder) each todo task of this agent that nobody works gets a session of its own, `max` at once,
+                                           // beside the agent's own run and outside runner.maxSessions; a task waits repeatMin after its session. Off by default.
       "teamNotes": { "fromHour": 9 },      // once per working day, while teammates' started tasks sit idle with no blocker named,
                                            // start with reason "team-notes KEY,..." to refresh their notes (teamActivity.notesDir)
       "model": "haiku",                    // overrides runner.model

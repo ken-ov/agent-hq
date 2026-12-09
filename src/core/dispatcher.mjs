@@ -4,6 +4,7 @@
 //   3. plan   for each agent, decide WHY it should run now (redo item, new inbox item for its roles, runs to review, a time slot,
 //             its cadence + gate). No reason = no session: an agent never opens a model only to find nothing to do.
 //   4. start  queued jobs, at most runner.maxSessions at once, one per agent, inside the agent's hours, unless a usage limit holds.
+//             An agent with `taskSessions` also gets one session per todo task (`todo <KEY>` jobs), beside its own run.
 // A session that hits a usage limit stops every start until the reset and its job goes back to the queue; a refused credential
 // holds every start for AUTH_HOLD_MIN. Beside the agents, the outcome judge (judge.mjs) grades finished sessions every judge.everyMin.
 import { execSync } from 'node:child_process';
@@ -12,9 +13,9 @@ import { join, resolve } from 'node:path';
 import { ROOT, HOME } from './config.mjs';
 import { all, get, run, kv } from './store.mjs';
 import { derive, waitingThreads } from './inbox.mjs';
-import { sourceOk, sourceFailed, releaseOwner } from './board.mjs';
+import { sourceOk, sourceFailed, releaseOwner, claims } from './board.mjs';
 import { brief } from './brief.mjs';
-import { stopped, redoItems, logRun } from './workspace.mjs';
+import { stopped, redoItems, logRun, tasks } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
 import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
@@ -96,6 +97,35 @@ export function reasonFor(cfg, agent, d = new Date()) {
   return null;
 }
 
+// Task sessions (opt-in per agent: `taskSessions: true` or `{ max, repeatMin }`). One coding slot per cadence run left most todo
+// tasks waiting for days behind the first one. With this on, each todo task of the agent that nobody works gets a session of its
+// own (job reason `todo <KEY>`), at most `max` at once, beside the agent's own run and outside runner.maxSessions. Still inside
+// the agent's hours and held by a usage limit like every job.
+export const TASK_SESSIONS = { max: 2, repeatMin: 240 };
+/** Pure: the task key of a `todo <KEY>` job, else null. */
+export const taskJob = (reason = '') => /^todo (\S+)/.exec(String(reason))?.[1] ?? null;
+/**
+ * Pure: which todo keys get a session now. A key never started first (in the given order), then the one whose last session is
+ * oldest, so every task gets a session before any gets a second; a key waits repeatMin after its last session (a session that
+ * could not move it writes `stuck:` in the task file, which takes the key out of the list).
+ */
+export function dueTodo(keys = [], seen = {}, { now = Date.now(), busy = [], free = 0, repeatMin = TASK_SESSIONS.repeatMin } = {}) {
+  const last = (k) => Date.parse(seen[k] ?? '') || 0;
+  return keys.map((k, i) => ({ k, i })).filter(({ k }) => !busy.includes(k) && now - last(k) >= repeatMin * 60e3)
+    .sort((a, b) => last(a.k) - last(b.k) || a.i - b.i).slice(0, Math.max(0, free)).map(({ k }) => k);
+}
+/** The todo tasks of this agent that get a session now: its own or unowned, not stuck, not claimed by anyone else, oldest first. */
+export function todoKeys(agent, d = new Date()) {
+  if (!agent.taskSessions) return [];
+  const opt = { ...TASK_SESSIONS, ...(agent.taskSessions === true ? {} : agent.taskSessions) };
+  const rows = all("SELECT reason, status, coalesce(ended, started, created) AS at FROM jobs WHERE agent = ? AND reason LIKE 'todo %' ORDER BY id", agent.id);
+  const live = rows.filter((r) => r.status === 'queued' || r.status === 'running').map((r) => taskJob(r.reason));
+  const seen = Object.fromEntries(rows.map((r) => [taskJob(r.reason), r.at]));
+  const held = new Set(claims().filter((c) => !c.owner.startsWith(`${agent.id}@`)).map((c) => c.key));
+  const keys = tasks().filter((t) => t.stage === 'todo' && !t.stuck && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime).map((t) => t.key);
+  return dueTodo(keys, seen, { now: d.getTime(), busy: live, free: opt.max - live.length, repeatMin: opt.repeatMin });
+}
+
 /** The no-model gate for cadence runs: a shell command, exit 0 = there is work. "{hq}" = this install's CLI. */
 function gatePasses(agent, cwd) {
   if (!agent.gate) return true;
@@ -121,6 +151,9 @@ export function triggerItems(agent, limit = 4) {
   }).join('\n\n');
 }
 
+/** What a `todo <KEY>` session is told: one task, end to end, or its blocker in the task file. */
+const taskLine = (key) => `- This run works ONLY ${key}, end to end: \`hq claim ${key}\`, read its task file and its tracker issue, do the work and move its status on evidence. Your own run keeps the inbox items, the redo items and every other task: leave them. Other tasks run in parallel sessions right now: claim a checkout before you use it (\`hq claim checkout:<dir>\`). It cannot move (a decision, a question, a person, an access): write the exact blocker as \`stuck:\` in workspace/tasks/${key}.md (who owes what, since when) and ask that person where they read. A task left todo with no \`stuck:\` gets a new session later; a run that ends without touching ${key} is a miss.\n`;
+
 /** The prompt: core rules + expectations + the agent's procedure + why it runs + the brief + the trigger items. */
 export function composePrompt(cfg, agent, reason) {
   const read = (p) => { const f = resolve(HOME, p); const g = resolve(ROOT, p); return existsSync(f) ? readFileSync(f, 'utf8') : existsSync(g) ? readFileSync(g, 'utf8') : ''; };
@@ -133,11 +166,14 @@ export function composePrompt(cfg, agent, reason) {
     read('playbook/rules/core.md'),
     read('playbook/expectations.md'),
     procedure,
-    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n`,
+    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) : ''}`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id })}`,
     items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');
 }
+
+/** The run the agent logged for this job: a task session's run carries its key, the agent's own run carries none. */
+const loggedRun = (job) => get('SELECT result, summary FROM runs WHERE agent = ? AND ended >= ? AND task IS ? ORDER BY ended DESC LIMIT 1', job.agent, job.started, taskJob(job.reason));
 
 export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, cwd = HOME }) {
   const sessions = new Map(); // job id -> { session, timer }
@@ -163,7 +199,15 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     const planned = [];
     for (const agent of cfg.agents) {
       if (agent.enabled === false) continue;
-      if (get("SELECT 1 FROM jobs WHERE agent = ? AND status IN ('queued', 'running')", agent.id)) continue;
+      // Task sessions are planned apart: they neither wait for the agent's own job nor hold it back.
+      if (inHours(agent.hours, d)) {
+        for (const key of safe(() => todoKeys(agent, d)) ?? []) {
+          const job = run("INSERT INTO jobs (agent, reason, status, created, not_before) VALUES (?, ?, 'queued', ?, ?)", agent.id, `todo ${key}`, nowIso(), nowIso());
+          safe(() => sess.queued({ job: Number(job.lastInsertRowid), agent: agent.id, reason: `todo ${key}` }));
+          planned.push({ agent: agent.id, reason: `todo ${key}` });
+        }
+      }
+      if (get("SELECT 1 FROM jobs WHERE agent = ? AND status IN ('queued', 'running') AND reason NOT LIKE 'todo %'", agent.id)) continue;
       // One agent's bad config or data never stops the planning of the others.
       let reason; try { reason = reasonFor(cfg, agent, d); } catch (e) { log(`plan ${agent.id} failed: ${e.message}`); continue; }
       if (!reason) continue;
@@ -185,7 +229,8 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     clearTimeout(sessions.get(job.id)?.timer);
     sessions.delete(job.id);
     // The session is over, whatever follows: it holds no claim (a claim left behind refused every other agent until it expired).
-    safe(() => releaseOwner(agent.id));
+    const task = taskJob(job.reason);
+    safe(() => releaseOwner(task ? `${agent.id}@${task}` : agent.id));
     // A usage limit or a refused credential is what the session ended on, so only its last words are read: the whole output also
     // holds everything the agent read ("we hit the vendor's rate limit"), and that held every agent for an hour and reran the job.
     const said = lastWords(output, trace);
@@ -212,13 +257,13 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     run("UPDATE jobs SET status = 'done', ended = ?, exit_code = ?, tokens = ?, trace = ? WHERE id = ?",
       nowIso(), code, trace?.tokens?.weighted ?? null, trace ? JSON.stringify(trace) : null, job.id);
     // An agent should log its own run; when it did not, the dispatcher records what it can see.
-    if (!get('SELECT 1 FROM runs WHERE agent = ? AND ended >= ?', agent.id, job.started)) {
-      logRun({ agent: agent.id, result: code === 0 ? 'partial' : 'failed', started: job.started,
+    if (!loggedRun(job)) {
+      logRun({ agent: agent.id, task, result: code === 0 ? 'partial' : 'failed', started: job.started,
         summary: `session ended (exit ${code}) without hq log`, body: lastWords(output, trace) || '(no output)' });
     }
     // The session's outcome is the run the agent (or the dispatcher) logged for it.
     safe(() => {
-      const r = get('SELECT result, summary FROM runs WHERE agent = ? AND ended >= ? ORDER BY ended DESC LIMIT 1', agent.id, job.started);
+      const r = loggedRun(job);
       sess.ended(sid, { code, result: r?.result ?? null, summary: r?.summary ?? lastWords(output, trace), killed: killedBy.has(sid), model: trace?.model });
       sess.forget(sid); killedBy.delete(sid);
     });
@@ -233,7 +278,8 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     const queued = all("SELECT * FROM jobs WHERE status = 'queued' AND not_before <= ? ORDER BY id", nowIso());
     for (const job of queued) {
       // Counted in the store, not in this process: `hq tick` beside `hq run` shares the one cap.
-      if (get("SELECT count(*) AS n FROM jobs WHERE status = 'running'").n >= (cfg.runner.maxSessions ?? 2)) break;
+      // Task sessions have their own cap (planned per agent) and do not use the shared one.
+      if (!taskJob(job.reason) && get("SELECT count(*) AS n FROM jobs WHERE status = 'running' AND reason NOT LIKE 'todo %'").n >= (cfg.runner.maxSessions ?? 2)) continue;
       const agent = cfg.agents.find((a) => a.id === job.agent);
       if (!agent) { run("UPDATE jobs SET status = 'dropped', ended = ? WHERE id = ?", nowIso(), job.id); continue; }
       if (!inHours(agent.hours)) continue;
@@ -244,7 +290,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       try {
         const prompt = composePrompt(cfg, agent, job.reason);
         sid = safe(() => sess.started({ job: job.id, agent: agent.id, reason: job.reason, prompt, startedAt })) ?? null;
-        session = runner.start({ agent, prompt, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME }, onLine: sid ? (l) => safe(() => sess.append(sid, l)) : undefined });
+        session = runner.start({ agent, prompt, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME, ...(taskJob(job.reason) ? { HQ_TASK: taskJob(job.reason) } : {}) }, onLine: sid ? (l) => safe(() => sess.append(sid, l)) : undefined });
       } catch (e) {
         // A job that cannot start (no prompt file, the runner is not installed) fails alone and says why; it used to throw out of
         // the loop, so every tick stopped at the same job and nothing behind it ever started.
@@ -279,7 +325,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       const age = Date.now() - Date.parse(j.started);
       const limitMin = (cfg.agents.find((a) => a.id === j.agent)?.timeoutMin ?? cfg.runner.timeoutMin ?? 60) + 5;
       if (age < limitMin * 60e3 && (j.pid ? alive(j.pid) : age < 60e3)) continue; // no pid yet = being started right now
-      const logged = get('SELECT 1 FROM runs WHERE agent = ? AND ended >= ?', j.agent, j.started);
+      const logged = loggedRun(j);
       if (!run(`UPDATE jobs SET status = ?, ended = ?, pid = NULL WHERE id = ? AND status = 'running'`, logged ? 'done' : 'queued', logged ? nowIso() : null, j.id).changes) continue;
       safe(() => sess.recoverSessions(j.id));
       if (!logged) n++;

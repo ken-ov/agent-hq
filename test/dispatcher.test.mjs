@@ -5,7 +5,7 @@ import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig, HOME } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
-import { createDispatcher, reasonFor, inHours, composePrompt } from '../src/core/dispatcher.mjs';
+import { createDispatcher, reasonFor, inHours, composePrompt, dueTodo, taskJob } from '../src/core/dispatcher.mjs';
 import { get, all, kv } from '../src/core/store.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
 import { claim, claims } from '../src/core/board.mjs';
@@ -275,4 +275,45 @@ test('a failing inbox rule does not stop the agents: the tick still plans and st
   } finally { sql('ALTER TABLE alerts_gone RENAME TO alerts'); }
   runner.started.at(-1).end();
   await new Promise((r) => setImmediate(r));
+});
+
+test('dueTodo: a task never started goes first, then the one whose last session is oldest; a key waits after its session; busy keys and a full cap start nothing', () => {
+  const now = Date.parse('2026-01-05T10:00:00Z'); const ago = (m) => new Date(now - m * 60e3).toISOString();
+  const pick = (seen, o) => dueTodo(['A', 'B', 'C', 'D'], seen, { now, free: 2, ...o }).join('');
+  assert.equal(pick({}), 'AB');
+  assert.equal(pick({ A: ago(300), B: ago(500) }), 'CD');
+  assert.equal(pick({ A: ago(300), B: ago(500), C: ago(10), D: ago(20) }), 'BA');
+  assert.equal(pick({ A: ago(30), B: ago(30), C: ago(30), D: ago(239) }), '');
+  assert.equal(pick({}, { busy: ['A', 'C'] }), 'BD');
+  assert.equal(pick({}, { free: 0 }), '');
+  assert.equal(taskJob('todo K-7'), 'K-7');
+  assert.equal(taskJob('cadence every 60 min'), null);
+});
+
+test('task sessions: each todo task of the agent gets its own session beside the agent\'s own run, with its own claims and run line', async () => {
+  await fresh();
+  mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const task = (key, status, extra = '') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: nightly\n${extra}\n`);
+  task('TS-1', 'todo'); task('TS-2', 'todo'); task('TS-3', 'todo'); task('TS-4', 'todo', 'stuck: the owner decides the scope'); task('TS-5', 'doing');
+  writeFileSync(join(HOME, 'workspace/tasks/TS-6.md'), '# TS-6 someone else\nstatus: todo\nowner: alice\n');
+  assert.equal(claim('TS-2', 'owner').ok, true); // the owner works it by hand
+  const cfg = { ...base, runner: { ...base.runner, maxSessions: 1 }, agents: [{ id: 'nightly', every: 1, taskSessions: { max: 2 } }] };
+  const runner = fakeRunner();
+  const d = createDispatcher({ cfg, runner });
+  assert.deepEqual(d.plan().map((p) => p.reason).sort(), ['cadence every 1 min', 'todo TS-1', 'todo TS-3']);
+  assert.equal(d.start().length, 3, 'two task sessions start beside the one session the shared cap allows');
+  const k1 = runner.started.find((s) => /Why now: todo TS-1\./.test(s.prompt));
+  assert.equal(k1.env.HQ_TASK, 'TS-1');
+  assert.match(k1.prompt, /This run works ONLY TS-1/);
+  assert.equal(runner.started.find((s) => /Why now: cadence/.test(s.prompt)).env.HQ_TASK, undefined);
+  assert.deepEqual(d.plan(), [], 'nothing new while the cap is full and every other task is held, stuck or not todo');
+  assert.equal(claim('TS-1', 'nightly@TS-1').ok, true);
+  assert.equal(claim('checkout:app', 'nightly').ok, true);
+  logRun({ agent: 'nightly', task: 'TS-1', result: 'done', summary: 'TS-1 built' });
+  k1.end();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(claims().map((c) => c.key).filter((k) => /^(TS-|checkout:)/.test(k)).sort(), ['TS-2', 'checkout:app'], 'only the ended task session\'s claims are dropped');
+  assert.equal(get("SELECT result FROM sessions WHERE reason = 'todo TS-1'").result, 'done');
+  assert.equal(get("SELECT status FROM jobs WHERE reason LIKE 'cadence%'").status, 'running', 'the task session\'s run line is not taken for the agent\'s own run');
+  assert.equal(all("SELECT 1 FROM runs WHERE agent = 'nightly' AND task = 'TS-1'").length, 1, 'the dispatcher adds no "ended without hq log" run for a task session that logged');
 });
