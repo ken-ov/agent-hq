@@ -78,6 +78,7 @@ test('while slack-review-required is set, an agent thread reply or reminder is r
 
 test('a release-schedule post is queued for the owner, never sent; the owner sends it with sendQueued', async () => {
   const { outbox, sendQueued } = await import('../src/core/gates.mjs');
+  process.env.HQ_TODAY = '2026-12-10'; // the working day before the Fri Dec 11 train
   const before = sent.length;
   const ch = cfg.reply.allowedChannels[0];
   const q = await post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train (2 PM): 12 tickets.', key: 'release:2026-12-11', source: 'demo' });
@@ -93,4 +94,44 @@ test('a release-schedule post is queued for the owner, never sent; the owner sen
   assert.equal(r.sent, true);
   assert.equal(sent.length, before + 1);
   assert.equal(outbox().some((e) => e.id === q.id), false);
+  delete process.env.HQ_TODAY;
+});
+
+test('the release train posts only its announcement, top-level, the working day before the train (FN 2026-12-09)', async () => {
+  const { releaseRefusal, workdayBefore } = await import('../src/core/gates.mjs');
+  const ch = cfg.reply.allowedChannels[0];
+  process.env.HQ_TODAY = '2026-12-10';
+  try {
+    await assert.rejects(post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train: TASK-1 not merged yet.', key: 'cutoff:TASK-1', train: '2026-12-11', source: 'demo' }), /only post is the announcement/);
+    await assert.rejects(post(cfg, [chat], { channel: ch, thread: 't1', text: 'Fri Dec 11 train: update.', key: 'release:2026-12-11', source: 'demo' }), /no thread replies/);
+    process.env.HQ_TODAY = '2026-12-11';
+    await assert.rejects(post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train: 3 tickets.', key: 'release:2026-12-11', source: 'demo' }), /only on 2026-12-10/);
+  } finally { delete process.env.HQ_TODAY; }
+  assert.equal(releaseRefusal({ key: 'release:2026-12-11', today: '2026-12-11', approved: true }), null);
+  assert.equal(workdayBefore('2026-12-08'), '2026-12-07');
+  assert.equal(workdayBefore('2026-12-14'), '2026-12-11');
+});
+
+test('with reply.reviewDigest set, a review:<KEY> post is queued, then sent as one list when due (3 h apart, work hours)', async () => {
+  const { reviewDigestDue, sendReviewDigest } = await import('../src/core/gates.mjs');
+  const ch = cfg.reply.allowedChannels[0];
+  cfg.reply.reviewDigest = { everyMin: 180, hours: '0-24', workDays: [0, 1, 2, 3, 4, 5, 6], channel: ch };
+  try {
+    const before = sent.length;
+    const a = await post(cfg, [chat], { channel: ch, key: 'review:T-1', text: 'https://github.com/acme/api/pull/1 fix x', source: 'demo' });
+    const b = await post(cfg, [chat], { channel: ch, key: 'review:T-2', text: 'PRs:\nhttps://github.com/acme/web/pull/2 fix y\nhttps://github.com/acme/api/pull/1 fix x', source: 'demo' });
+    assert.equal(a.batched, true); assert.equal(b.batched, true);
+    assert.equal(sent.length, before, 'nothing goes out per PR');
+    await assert.rejects(post(cfg, [chat], { channel: ch, key: 'review:T-1', text: 'again', source: 'demo' }), /already queued/);
+    assert.equal(reviewDigestDue(cfg), true);
+    const r = await sendReviewDigest(cfg, [chat]);
+    assert.equal(r.sent, true);
+    assert.equal(sent.length, before + 1);
+    assert.equal(sent.at(-1).text, 'PRs for review (2):\n• https://github.com/acme/api/pull/1 fix x\n• https://github.com/acme/web/pull/2 fix y');
+    await post(cfg, [chat], { channel: ch, key: 'review:T-3', text: 'https://github.com/acme/api/pull/3 z', source: 'demo' });
+    assert.equal(reviewDigestDue(cfg), false, 'the next digest waits 3 h');
+    assert.equal(reviewDigestDue(cfg, new Date(Date.now() + 181 * 60e3)), true);
+    cfg.reply.reviewDigest.hours = '0-0';
+    assert.equal(reviewDigestDue(cfg, new Date(Date.now() + 181 * 60e3)), false, 'outside the hours nothing is sent');
+  } finally { delete cfg.reply.reviewDigest; }
 });

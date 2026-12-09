@@ -5,8 +5,12 @@
 //   - every tag in the text must be a known person (config team or owner)
 //   - workspace/state/slack-review-required exists -> an agent's thread reply or keyed reminder is refused (a thread reply in
 //     reply.alertChannels excepted); the owner's own posts go through
+//   - with reply.reviewDigest set, a review:<KEY> post is queued (review_batch) and goes out as ONE list at most every
+//     reviewDigest.everyMin inside reviewDigest.hours / workDays (sendReviewDigest, run by the dispatcher); never one post per PR
 //   - a release-schedule post (key release:… or a train) is queued in the outbox, never sent: only the owner's `hq outbox send <id>`
 //     sends it, whoever drafted it (an agent or the owner's own session)
+//   - the release train's only post is its announcement: top-level, key release:<train date>, on the working day before the train;
+//     a thread reply, another key or another day is refused (FN 2026-12-09). The owner's send skips the day, not the rest.
 import { all, get, run, upsert } from './store.mjs';
 import { randomBytes } from 'node:crypto';
 import { item, setStatus } from './inbox.mjs';
@@ -51,11 +55,31 @@ export async function reply(cfg, adapters, itemId, text, { confidence, dryRun = 
   return { sent: true, id: out.id };
 }
 
+// The working day (Mon-Fri) before a train date.
+export function workdayBefore(date) {
+  const d = new Date(`${date}T12:00:00`);
+  do d.setDate(d.getDate() - 1); while ([0, 6].includes(d.getDay()));
+  return d.toLocaleDateString('en-CA');
+}
+
+/** Why a release post is refused, or null: only the announcement, top-level, the working day before the train. */
+export function releaseRefusal({ train, thread, key, today, approved = false }) {
+  const date = train ?? /^release:(\d{4}-\d{2}-\d{2})$/.exec(key ?? '')?.[1];
+  if (thread) return 'the release train posts no thread replies: only the day-before announcement; tell the author on the task instead';
+  if (!date || key !== `release:${date}`) return `the release train's only post is the announcement (key release:<train date>); tell the author on the task instead`;
+  if (!approved && today !== workdayBefore(date)) return `the ${date} announcement goes out only on ${workdayBefore(date)}, the working day before the train (today ${today})`;
+  return null;
+}
+
 /** Post a new message to an allowed channel. `key` makes it once per day (reminders). */
-export async function post(cfg, adapters, { channel, thread, text, key, source, train, dryRun = false, approved = false }) {
+export async function post(cfg, adapters, { channel, thread, text, key, source, train, dryRun = false, approved = false, digest = false }) {
   if (stopped()) throw new GateError('workspace/STOP exists: nothing is sent', 'stopped');
   if (!channelAllowed(cfg, channel)) throw new GateError(`channel ${channel} is not in reply.allowedChannels`);
   const release = Boolean(train) || /^release:/.test(key ?? '');
+  if (release) {
+    const why = releaseRefusal({ train, thread, key, today: process.env.HQ_TODAY || new Date().toLocaleDateString('en-CA'), approved });
+    if (why) throw new GateError(why, 'release-only');
+  }
   const needsReview = Boolean(thread) || /^(?:remind|reminder|cutoff|doneaudit|deploy):/.test(key ?? '');
   // An alert verdict in an alert channel answers a bot post, not a teammate: the review hold never covers it (FN 2026-12-09).
   const alertReply = Boolean(thread) && (cfg.reply.alertChannels ?? []).includes(channel);
@@ -65,6 +89,13 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
   const chat = capable(adapters, 'post', source);
   if (!chat) throw new GateError('no enabled adapter can post');
   checkTags(cfg, chat.id, text);
+  if (cfg.reply.reviewDigest && /^review:/.test(key ?? '') && !digest) {
+    if (get('SELECT 1 FROM review_batch WHERE key = ?', key)) throw new GateError(`already queued for the review digest: ${key}`, 'duplicate');
+    if (dryRun) return { sent: false, dryRun: true, wouldBatch: true };
+    const id = randomBytes(6).toString('hex');
+    upsert('review_batch', { id, at: new Date().toISOString(), key, channel, source: source ?? null, text, digest_at: null }, 'id');
+    return { sent: false, batched: true, id };
+  }
   const dayKey = key && `${new Date().toISOString().slice(0, 10)}:${key}`;
   if (dayKey && get('SELECT 1 FROM sent WHERE key = ?', dayKey)) throw new GateError(`already sent today: ${key}`, 'duplicate');
   if (dryRun) return { sent: false, dryRun: true, ...(release && !approved ? { wouldQueue: true } : {}) };
@@ -100,4 +131,41 @@ export async function sendQueued(cfg, adapters, id, { discard = false } = {}) {
     run("UPDATE outbox SET status = 'failed', out = ?, updated = ? WHERE id = ?", String(err.message).slice(0, 300), now, id);
     throw err;
   }
+}
+
+const localHour = (d) => d.getHours();
+/** Is a review digest due? Pending review pings, inside reviewDigest.hours and workDays, everyMin after the last digest. */
+export function reviewDigestDue(cfg, d = new Date()) {
+  const rd = cfg.reply?.reviewDigest;
+  if (!rd || !get('SELECT 1 FROM review_batch WHERE digest_at IS NULL')) return false;
+  const [from, to] = String(rd.hours ?? '8-18').split('-').map(Number);
+  if (!(rd.workDays ?? [1, 2, 3, 4, 5]).includes(d.getDay()) || localHour(d) < from || localHour(d) >= to) return false;
+  const last = get('SELECT max(digest_at) AS at FROM review_batch')?.at;
+  return !last || d - new Date(last) >= (rd.everyMin ?? 180) * 60e3;
+}
+
+/** Pure: one list, one line per PR URL (deduplicated); a ping with no URL keeps its text on one line. */
+export function composeDigest(rows, max = 1900) {
+  const lines = []; const ids = []; const seen = new Set();
+  for (const e of rows) {
+    const text = String(e.text ?? '').trim();
+    const urls = text.split('\n').map((l) => l.trim().replace(/^[-•*]\s*/, '')).filter((l) => /\/pull\/\d+/.test(l));
+    const add = (urls.length ? urls : [text.replace(/\s*\n\s*/g, ' ')]).filter((l) => l && !seen.has(l));
+    const next = [...lines, ...add.map((l) => `• ${l}`)];
+    if (ids.length && [`PRs for review (${next.length}):`, ...next].join('\n').length > max) break;
+    add.forEach((l) => seen.add(l)); lines.splice(0, lines.length, ...next); ids.push(e.id);
+  }
+  return { text: lines.length ? [`PRs for review (${lines.length}):`, ...lines].join('\n') : '', ids };
+}
+
+/** Post the pending review pings as one message (the dispatcher calls it when reviewDigestDue). */
+export async function sendReviewDigest(cfg, adapters) {
+  const rows = all('SELECT * FROM review_batch WHERE digest_at IS NULL ORDER BY at');
+  const { text, ids } = composeDigest(rows);
+  if (!text) return { sent: false };
+  const rd = cfg.reply.reviewDigest;
+  const r = await post(cfg, adapters, { channel: rd.channel ?? rows[0].channel, text, source: rows[0].source ?? undefined, digest: true });
+  const at = new Date().toISOString();
+  for (const id of ids) run('UPDATE review_batch SET digest_at = ? WHERE id = ?', at, id);
+  return { ...r, count: ids.length };
 }

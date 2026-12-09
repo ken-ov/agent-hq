@@ -20,6 +20,7 @@ import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
 import * as sess from './sessions.mjs';
 import { liveReport, idleNoBlocker } from './team-activity.mjs';
+import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
 // A write to the sessions table never stops an agent.
 const safe = (fn) => { try { return fn(); } catch { return undefined; } };
 
@@ -77,7 +78,10 @@ export function reasonFor(cfg, agent, d = new Date()) {
   for (const slot of agent.at ?? []) {
     if (hhmm(d) >= slot && !kv(`slot:${agent.id}:${today}:${slot}`)) return `slot ${slot}`;
   }
-  if (agent.every && (!last || d - new Date(last) >= agent.every * 60e3)) return `cadence every ${agent.every} min`;
+  // The cadence clock counts from the last cadence job, not any job: redo, inbox and team-notes runs each pushed it back, and a
+  // builder ran all day without one cadence (coding) run.
+  const lastCadence = get("SELECT max(created) AS at FROM jobs WHERE agent = ? AND reason LIKE 'cadence%'", agent.id)?.at ?? '';
+  if (agent.every && (!lastCadence || d - new Date(lastCadence) >= agent.every * 60e3)) return `cadence every ${agent.every} min`;
   return null;
 }
 
@@ -130,6 +134,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
   let syncing = null;
   let judging = null;
   let answering = null;
+  let digesting = null;
 
   async function sync(force = false) {
     const every = (cfg.dispatcher.syncEveryMin ?? 5) * 60e3;
@@ -247,6 +252,10 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     if (!answering && answeredDue(cfg, runner)) {
       kv('answered:last', nowIso());
       answering = judgeAnswered(cfg, runner, { log }).catch((e) => log(`answered judge failed: ${e.message}`)).finally(() => { answering = null; });
+    }
+    // Review digest (opt-in reply.reviewDigest): queued review:<KEY> posts go out as one list, everyMin apart, inside the hours.
+    if (!digesting && safe(() => reviewDigestDue(cfg))) {
+      digesting = sendReviewDigest(cfg, adapters).then((r) => r.sent && log(`review digest: ${r.count} ping(s) posted`)).catch((e) => log(`review digest failed: ${e.message}`)).finally(() => { digesting = null; });
     }
     // The outcome judge runs beside the agents, never blocking a tick, one pass at a time.
     if (!judging && judgeDue(cfg, runner)) {

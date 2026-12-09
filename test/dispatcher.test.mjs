@@ -148,3 +148,12 @@ test('a runner session gets the Bash output cap unless the config or the caller 
   assert.equal(seen[1].BASH_MAX_OUTPUT_LENGTH, '5000');
   delete RUNNERS.capture;
 });
+
+test('the cadence clock counts from the last cadence job: other jobs do not push it back', () => {
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 60 }] };
+  all("DELETE FROM jobs WHERE agent = 'nightly'");
+  const t = (min) => new Date(Date.now() - min * 60e3).toISOString();
+  all(`INSERT INTO jobs (agent, reason, status, created, ended) VALUES ('nightly', 'cadence every 60 min', 'done', '${t(90)}', '${t(80)}')`);
+  all(`INSERT INTO jobs (agent, reason, status, created, ended) VALUES ('nightly', 'redo r1', 'done', '${t(10)}', '${t(5)}')`);
+  assert.match(reasonFor(cfg, cfg.agents[0]) ?? '', /^cadence/);
+});
