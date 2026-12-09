@@ -21,7 +21,7 @@ export default defineRunner({
     return {
       // stream-json: every tool call and the token use arrive as lines, so the trace sees the whole session, not a 64 KB tail.
       start({ agent, prompt, env, cwd, onLine }) {
-        const args = ['-p', '--model', agent.model ?? options.model ?? 'sonnet', '--settings', GUARD_SETTINGS,
+        const args = ['-p', '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), '--settings', GUARD_SETTINGS,
           '--output-format', 'stream-json', '--verbose', ...(options.args ?? ['--permission-mode', 'acceptEdits'])];
         const trace = claudeStreamTrace();
         const s = spawnWithPrompt(options.bin ?? 'claude', args, { prompt, env, cwd, onLine: (l) => { trace.line(l); onLine?.(l); } });

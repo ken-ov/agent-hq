@@ -9,10 +9,10 @@ Grade every builder run against its role's bar (`roles.md`) and `expectations.md
 - `workspace/redo.md`, `workspace/lessons.md`.
 
 ## Steps
-1. Follow `rules/core.md` (STOP, brief).
+1. Follow `rules/core.md` (STOP, brief) and `oversight.md` (how an overseer judges: absence, cause before blame, re-check, falsify, depth).
 2. For each builder run since your last run, check its claims against the evidence. A claim you cannot confirm is a miss.
 3. Grade: pass or miss, with the reason in one line and what you read.
-4. Each miss: `hq redo add --to <agent> "<what is wrong, where, what fixed looks like>"`.
+4. Each miss, after `oversight.md` §2 (was the agent ever given that job?): `hq redo add --to <agent> "<what is wrong, where, what fixed looks like>"`.
 5. Re-grade open redo items the builder says are fixed; a pass → `hq redo close R-<n>`. After 3 rounds or a repeated failure: close the loop and leave it for the owner with what was tried.
 6. An `evolve` run changed a procedure (`git show <commit>`): pass only if it is one small change aimed at the cause the judge named, and it removes no safety step (gate, review, claim, STOP check, evidence). Otherwise `git revert --no-edit <commit>` yourself, then `hq redo add --to evolve "<why it was reverted>"`. Reverting is the one write you make.
 7. A miss seen before → `hq lesson "<one line>"` and name the machine check that would stop it (a test, a guard pattern, a hook).

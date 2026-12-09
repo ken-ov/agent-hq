@@ -10,9 +10,9 @@
   "agents": [
     { "id": "triage", "kind": "builder", "describe": "PM / TA / DevOps assistant", "roles": ["pm", "ta", "devops"], "reviewedBy": "supervisor", "model": "haiku" },
     { "id": "developer", "kind": "builder", "describe": "senior developer", "every": 120, "reviewedBy": "supervisor", "model": "sonnet" },
-    { "id": "supervisor", "kind": "reviewer", "describe": "QA / supervisor", "at": ["12:30", "20:30"], "model": "sonnet" },
+    { "id": "supervisor", "kind": "reviewer", "describe": "QA / supervisor", "at": ["12:30", "20:30"], "model": "sonnet", "effort": "xhigh" },
     { "id": "scout", "kind": "builder", "stage": "find", "describe": "scout", "at": ["14:00"], "reviewedBy": "supervisor", "model": "haiku" },
-    { "id": "manager", "kind": "manager", "describe": "engineering manager", "every": 240, "model": "sonnet" },
+    { "id": "manager", "kind": "manager", "describe": "engineering manager", "every": 240, "model": "sonnet", "effort": "max" },
     { "id": "code-reviewer", "kind": "builder", "stage": "review", "describe": "reviews PRs against the task, then tries to break them", "every": 60, "reviewedBy": "supervisor", "model": "sonnet" },
     { "id": "release-train", "kind": "builder", "stage": "release", "describe": "release manager", "at": ["10:00", "16:00"], "reviewedBy": "supervisor", "model": "sonnet" },
     { "id": "evolve", "kind": "builder", "stage": "evolve", "describe": "improves the team from the judge's verdicts", "every": 720, "gate": "{hq} evolve --check", "reviewedBy": "supervisor", "writable": ["playbook/agents/**", "playbook/skills/**", "playbook/templates/**"] }

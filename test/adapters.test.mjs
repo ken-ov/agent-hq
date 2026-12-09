@@ -76,3 +76,13 @@ test('sentry: an issue keeps its userCount as users (an older store gains the co
   const [row] = all("SELECT id, count, users FROM alerts WHERE source = 'sentry'");
   assert.deepEqual([row.id, row.count, row.users], ['WEB-1', 12, 7]);
 });
+
+test('claude-code runner: an agent with effort (the overseers) passes --effort; one without passes none', async () => {
+  const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
+  const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
+  const bin = join(mkdtempSync(join(tmpdir(), 'hq-fake-claude-')), 'claude');
+  writeFileSync(bin, '#!/bin/sh\necho "ARGS $*"\n'); chmodSync(bin, 0o755);
+  const argsOf = async (agent) => { const lines = []; const s = RUNNERS['claude-code'].create({ bin }).start({ agent, prompt: 'x', env: {}, cwd: tmpdir(), onLine: (l) => lines.push(l) }); await s.done; return lines.find((l) => l.startsWith('ARGS')) ?? ''; };
+  assert.match(await argsOf({ id: 'supervisor', model: 'sonnet', effort: 'xhigh' }), /--model sonnet --effort xhigh /);
+  assert.doesNotMatch(await argsOf({ id: 'developer', model: 'sonnet' }), /--effort/);
+});
