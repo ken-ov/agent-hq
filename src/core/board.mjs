@@ -17,15 +17,22 @@ export const sources = () => all('SELECT * FROM sources ORDER BY id');
  * the same task. Re-claiming your own claim extends it.
  */
 export function claim(key, owner, { what = '', hours = 4 } = {}) {
-  const held = get('SELECT * FROM claims WHERE key = ? AND until > ?', key, nowIso());
-  if (held && held.owner !== owner) return { ok: false, holder: held.owner, what: held.what, until: held.until };
-  upsert('claims', { key, owner, what, at: nowIso(), until: new Date(Date.now() + hours * 36e5).toISOString() }, 'key');
-  return { ok: true };
+  const now = nowIso();
+  // One statement decides: the row is written only when the key is free, expired or already this owner's. A read followed by a
+  // write let two sessions that claimed at the same moment both be told yes, the second overwriting the first.
+  const r = run(`INSERT INTO claims (key, owner, what, at, until) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET owner = excluded.owner, what = excluded.what, at = excluded.at, until = excluded.until
+    WHERE claims.until <= ? OR claims.owner = excluded.owner`, key, owner, what, now, new Date(Date.now() + hours * 36e5).toISOString(), now);
+  if (r.changes) return { ok: true };
+  const held = get('SELECT * FROM claims WHERE key = ?', key);
+  return { ok: false, holder: held?.owner, what: held?.what, until: held?.until };
 }
 export function release(key, owner) {
   const r = run('DELETE FROM claims WHERE key = ? AND (? IS NULL OR owner = ?)', key, owner ?? null, owner ?? null);
   return r.changes > 0;
 }
+/** An agent whose session ended holds nothing: the dispatcher drops its claims. */
+export const releaseOwner = (owner) => run('DELETE FROM claims WHERE owner = ?', owner).changes;
 export const claims = () => all('SELECT * FROM claims WHERE until > ? ORDER BY at DESC', nowIso());
 
 /** Everything the dispatcher and the board know, in one object (`hq status --json`, the web board's Agents view). */

@@ -103,9 +103,13 @@ export function kv(name, value) {
   return value;
 }
 
-/** One transaction for a batch of writes. */
+/**
+ * One transaction for a batch of writes. IMMEDIATE: it takes the write lock when it begins, so a read-then-write inside it (the
+ * next item id in derive) cannot interleave with another process; a deferred BEGIN fails with SQLITE_BUSY at its first write
+ * when another process wrote after its read, and busy_timeout does not retry that.
+ */
 export function tx(fn) {
   const d = open();
-  d.exec('BEGIN');
+  d.exec('BEGIN IMMEDIATE');
   try { const r = fn(); d.exec('COMMIT'); return r; } catch (e) { d.exec('ROLLBACK'); throw e; }
 }

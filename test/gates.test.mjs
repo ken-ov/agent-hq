@@ -135,3 +135,15 @@ test('with reply.reviewDigest set, a review:<KEY> post is queued, then sent as o
     assert.equal(reviewDigestDue(cfg, new Date(Date.now() + 181 * 60e3)), false, 'outside the hours nothing is sent');
   } finally { delete cfg.reply.reviewDigest; }
 });
+
+test('two posts with one key at the same moment: one is sent, the other is refused; a failed send frees the key', async () => {
+  const out = [];
+  const slow = { id: 'demo', post: async (m) => { await new Promise((r) => setTimeout(r, 5)); out.push(m); return { id: `o-${out.length}` }; } };
+  const both = await Promise.allSettled([1, 2].map(() => post(cfg, [slow], { channel: '#team', text: 'standup in 5', key: 'remind:standup' })));
+  assert.deepEqual(both.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(both.find((r) => r.status === 'rejected').reason.message, /already sent today/);
+  assert.equal(out.length, 1);
+  const down = { id: 'demo', post: async () => { throw new Error('chat is down'); } };
+  await assert.rejects(post(cfg, [down], { channel: '#team', text: 'retro at 4', key: 'remind:retro' }), /chat is down/);
+  assert.equal((await post(cfg, [slow], { channel: '#team', text: 'retro at 4', key: 'remind:retro' })).sent, true);
+});

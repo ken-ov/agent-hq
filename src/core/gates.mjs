@@ -112,8 +112,11 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
     upsert('outbox', { id, at, channel, thread: thread ?? null, key: key ?? null, source: source ?? null, text, status: 'pending', out: null, updated: at }, 'id');
     return { sent: false, queued: true, id };
   }
-  const out = await chat.post({ channel, thread, text });
-  if (dayKey) upsert('sent', { key: dayKey, channel, at: new Date().toISOString() }, 'key');
+  // The key is reserved before the network call: of two posts with one key, the second finds the row even while the first is
+  // still sending (check, send, then write let both through). A send that fails gives the key back.
+  if (dayKey && !run('INSERT INTO sent (key, channel, at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING', dayKey, channel, new Date().toISOString()).changes) throw new GateError(`already sent today: ${key}`, 'duplicate');
+  let out;
+  try { out = await chat.post({ channel, thread, text }); } catch (e) { if (dayKey) run('DELETE FROM sent WHERE key = ?', dayKey); throw e; }
   return { sent: true, id: out.id };
 }
 

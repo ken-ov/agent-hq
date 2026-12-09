@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Concurrency: `hq claim` decides in one statement (two sessions claiming at the same moment could both be told yes), a keyed post reserves its day key before sending (two could both go out) and frees it when the send fails, and store transactions begin IMMEDIATE.
 - Stakeholder loop: `stakeholders[]` (name, ids, channel, `dailyUpdate.until`/`fromHour`) watches the issue keys named in the stakeholder's channel. When watched issues reach `stakeholderLoop.readyStates` or go live, one reply per thread tags the stakeholder; on working days from `fromHour` until `until`, one status post. A watched issue with no owner, or untouched `staleHours`, is an inbox item. Every post to a channel in `reply.approvalChannels` waits in the outbox for the owner's send, the same as the release schedule.
 - Team activity: a task note (`teamActivity.notesDir/<KEY>.md` with `blocker:`, `owner:`, `next:`, `updated:`) names a started task's blocker while it is newer than the issue's last update and younger than `teamActivity.noteDays` (7), so a stuck task leaves the list only with a written blocker, owner and next step.
 - Team activity: `hq team` and a brief section show, per teammate in config `team`, the newest message or tracker comment with its age in working hours (`teamActivity.workDays`, `utcOffsetMinutes`), SILENT past `silentHours`, open tasks with their blocker, and started tasks idle past the limit with no blocker named.
