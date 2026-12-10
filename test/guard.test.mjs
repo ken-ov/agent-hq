@@ -72,3 +72,14 @@ test('prod hosts: a write call is refused, a read and a non-prod host pass; allo
   assert.match(decide(c, 'dev', 'Bash', { command: 'curl -X POST https://app.example.com/p' }, HOME).reason, /GET only/);
   assert.equal(decide({ agents: [{ id: 'dev' }] }, 'dev', 'Bash', { command: 'curl -X POST https://app.example.com/p' }, HOME).allow, true);
 });
+
+test('a release agent never comments on a task on its own; only the QA handoff passes; other agents are untouched', () => {
+  const c = { agents: [{ id: 'train', stage: 'release' }, { id: 'dev' }] };
+  const t = (agent, tool, input) => decide(c, agent, tool, input, HOME).allow;
+  assert.equal(t('train', 'mcp__linear-api__linear_createComment', { body: 'Fri train (2 PM): needs api#12 on prod first: please merge' }), false);
+  assert.equal(t('train', 'mcp__linear__save_comment', { body: "Didn't make it to prod in today's train." }), false);
+  assert.equal(t('train', 'mcp__linear-api__linear_createComment', { body: 'Live on prod in REL-2026.12.11 (Fri). Ready for QA on prod @qa' }), true);
+  assert.equal(t('train', 'Bash', { command: `node -e "gql('mutation{ commentCreate(input:{issueId:\\"x\\", body:\\"not merged to rc\\"}){success} }')"` }), false);
+  assert.equal(t('train', 'Bash', { command: 'git status' }), true);
+  assert.equal(t('dev', 'mcp__linear-api__linear_createComment', { body: 'Fixed in https://github.com/o/r/pull/1' }), true);
+});

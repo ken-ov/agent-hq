@@ -26,6 +26,9 @@ export const DEFAULT_DENY = [
 ];
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/** Tracker comment tools (Linear, GitHub, Jira MCPs) and the release agent's one allowed comment. */
+export const COMMENT_TOOL = /^mcp__.*(?:create_?comment|save_?comment|add_?comment|update_?comment|comment_?create|issue_comment)/i;
+export const QA_HANDOFF = /^Live on prod in \S+[^\n]*Ready for QA\b/;
 
 /** Glob -> RegExp: `**` any depth, `*` one segment, `?` one char. */
 export function globToRe(glob) {
@@ -55,6 +58,14 @@ export function decide(cfg, agentId, tool, input = {}, home = process.cwd(), opt
     if (inside && matches(protectedGlobs, rel)) return { allow: false, reason: `${rel} is protected: propose the change to the owner instead (a pull request or a note in workspace/proposals/)` };
     if (!(inside ? matches(writable, rel) : matches(writable, abs))) return { allow: false, reason: `${agentId} may not write ${inside ? rel : abs}; writable: ${writable.join(', ')}` };
     return { allow: true };
+  }
+
+  // A release agent never comments on a task on its own (cutoff, missing PR, BE-first, findings go to the report); the one comment it
+  // keeps is the QA handoff on a shipped task. Tracker MCP comment tools and a raw commentCreate in the shell both count.
+  if (agent.stage === 'release') {
+    const body = String(input.body ?? '');
+    if (COMMENT_TOOL.test(tool) && !QA_HANDOFF.test(body.trim())) return { allow: false, reason: `refused: ${agent.id} never comments on a task; put it in the report (only a "Live on prod in <release> … Ready for QA" handoff is allowed)` };
+    if (tool === 'Bash' && /\bcomment(?:Create|Update)\b/.test(String(input.command ?? '')) && !/Live on prod in \S+[^\n]*Ready for QA\b/.test(String(input.command ?? ''))) return { allow: false, reason: `refused: ${agent.id} never comments on a task; put it in the report` };
   }
 
   if (tool === 'Bash') {
