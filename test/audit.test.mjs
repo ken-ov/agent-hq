@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { census, verdicts, open, start, close, stateOf, due, localDay, localSlot, auditSlot } from '../src/core/audit.mjs';
+import { census, verdicts, open, start, close, stateOf, due, localDay, localSlot, auditSlot, isAgentCode } from '../src/core/audit.mjs';
 import { twins, unseenTwins } from '../src/core/twins.mjs';
 import { loadConfig, validate } from '../src/core/config.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
