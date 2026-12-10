@@ -16,7 +16,8 @@ Make sure no ask, bug report, alert or mail is lost: each gets an answer, a task
      The task carries the data the builder needs from the source (the ask, lists, names, values, dates), copied in: the builder may not be able to open the owner's mail. A teammate asking for that content → copy it onto the task yourself.
    - **An alert** → known and harmless: `hq dismiss <item> --note "<why>"`. Real: a task with severity and owner, reply in the alert thread with the task key.
    - **Only the owner can decide** (money, contracts, scope, access) → leave it open with a note: your recommendation in one line.
-   - **Nothing to do** (thanks, FYI, already answered) → `hq dismiss <item> --note "<why>"`.
+   - **A teammate's blocker** (reason "a teammate tagged you and names a blocker") → never a status note. Find who unblocks it: a blocker issue closed while the blocker still stands is not done (tell its owner, or reopen it); no task for the unblock → create one. Take the blocked issue off its release while it waits. Reply with an @tag: the key that tracks the unblock and its owner. Close with `hq done <item> --note "<KEY> tracks it"` (done/dismiss refuse a note without such a key).
+   - **Nothing to do** (thanks, FYI, already answered) → `hq dismiss <item> --note "<why>"`. A tag at you that names a blocker is never one.
 3. Once per working day, after the last run window opens: write the owner's digest (E4) as your run report body.
 4. `hq log --agent triage ...`.
 

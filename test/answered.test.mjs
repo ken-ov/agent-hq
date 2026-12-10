@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { loadConfig } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
 import { run, get } from '../src/core/store.mjs';
-import { derive, openItems, item, replyVerdict, bugVerdict, commentVerdict, direct, holding, UNSURE_MAX_MIN, waitingThreads } from '../src/core/inbox.mjs';
+import { derive, openItems, item, setStatus, replyVerdict, bugVerdict, commentVerdict, BLOCKER_REASON, readableTags, direct, holding, UNSURE_MAX_MIN, waitingThreads } from '../src/core/inbox.mjs';
 import { context, issueContext, mailContext, parseVerdict, judgeAnswered, answeredDue } from '../src/core/answered.mjs';
 
 const cfg = loadConfig();
@@ -125,7 +125,7 @@ test('a team post, an issue comment and a mail: sure where the rule can be, unsu
   assert.equal(b('<@u-owner> the listing page is blank', {}, O), null);
   const c = (body, o = {}, x = {}) => commentVerdict({ body, assignee: 'u-alice', issue_author: O, ...o }, { owner: O, handle: 'sam', ownerCommented: false, newest: true, ...x });
   assert.equal(c('status', { assignee: O }).unsure, undefined);
-  assert.match(c('https://tracker.example/acme/profiles/sam back to backlog', { issue_author: 'u-x' }).reason, /mentions you/);
+  assert.match(c('https://tracker.example/acme/profiles/sam can you review?', { issue_author: 'u-x' }).reason, /mentions you/);
   assert.match(c('@sam please check', { issue_author: 'u-x' }).reason, /mentions you/);
   assert.equal(c('On point 5: which reports does the data team run?').unsure, true);
   assert.equal(c('Verified on staging', { issue_author: 'u-x' }, { ownerCommented: true }).unsure, true);
@@ -133,6 +133,14 @@ test('a team post, an issue comment and a mail: sure where the rule can be, unsu
   assert.equal(c('Verified on staging', { issue_author: 'u-x' }), null);
   assert.equal(c('an older note', {}, { newest: false }), null);
   assert.equal(c('mail sam+test@example.com created', { issue_author: 'u-x' }), null);
+  // A tag plus a blocker is an unblock for the owner, never a status note; on the owner's own issue too.
+  const blk = 'https://tracker.example/acme/profiles/sam **Back to Backlog, blocked by K-1: no files to parse yet.** cc https://tracker.example/acme/profiles/pat';
+  assert.equal(c(blk, { issue_author: 'u-x' }).blocker, true);
+  assert.equal(c(blk, { issue_author: 'u-x' }).reason, BLOCKER_REASON);
+  assert.equal(c('@sam please check', { issue_author: 'u-x' }).blocker, undefined);
+  assert.equal(c('blocked by K-1', { assignee: O }).blocker, undefined);
+  assert.equal(readableTags(blk), '@sam **Back to Backlog, blocked by K-1: no files to parse yet.** cc @pat');
+  assert.equal(readableTags('[@Pat](https://tracker.example/x/profiles/pat) yes'), '@Pat yes');
   const ic = issueContext({ issue: { key: 'K-9', title: 'Test accounts', state: 'In Progress', assignee_name: 'Alice' }, owner: O, askId: 'b', why: 'a guess', comments: [{ id: 'a', author: O, body: 'reuse the preview list', at: '2026-01-01T04:00:00Z' }, { id: 'b', author: 'u-alice', author_name: 'Alice', body: 'On point 5: which reports?', at: '2026-01-01T06:03:00Z' }] });
   assert.match(ic.text, /## The issue\nK-9 Test accounts[\s\S]*OWNER: reuse the preview list\n>>> ASK \[01-01 06:03\] Alice: On point 5[\s\S]*## Why a script could not decide\na guess/);
   const mc = mailContext({ mail: { author: 'no-reply@accounts.example.com', text: 'Critical security alert: saved passwords found online', at: '2026-01-02T01:00:00Z' }, earlier: [{ author: 'no-reply@accounts.example.com', text: 'New sign-in', at: '2026-01-01T01:00:00Z' }] });
@@ -184,4 +192,11 @@ test('an answer that is not a verdict is stored with what was read: the same con
   s.message({ id: 'bad3', channel: '#team', thread: 'bad1', author: 'u-alice', text: 'any news?', at: minutesAgo(1) });
   await judgeAnswered(cfg, runner);
   assert.equal(calls, 2);
+});
+
+test('a teammate blocker closes only with the key of the task that tracks the unblock', () => {
+  run(`INSERT OR REPLACE INTO items (ref, id, kind, source, summary, reason, status, at) VALUES ('comment:t:blk', 99001, 'comment', 't', 'K-47 Parse leases: blocked', ?, 'open', ?)`, BLOCKER_REASON, new Date().toISOString());
+  assert.throws(() => setStatus('comment:t:blk', 'dismissed', { note: 'their own status note on K-47' }), /tracks the unblock/);
+  assert.throws(() => setStatus('comment:t:blk', 'done', { note: 'nothing to do' }), /tracks the unblock/);
+  assert.equal(setStatus('comment:t:blk', 'done', { note: 'K-12 tracks it, replied' }).status, 'done');
 });

@@ -71,15 +71,24 @@ export function bugVerdict(m, ctx) {
 }
 
 const reEsc = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** A tracker's profile link ("[@Sam](…/profiles/sam)", a bare ".../profiles/sam") read as @handle: the raw link made a direct tag look like a cc. */
+export const readableTags = (t = '') => String(t).replace(/\[(@[^\]]+)\]\(https?:\/\/[^)\s]*\/profiles\/[^)\s]+\)/g, '$1').replace(/https?:\/\/[^\s)]*\/profiles\/([\w.+-]+)/g, '@$1');
 /**
  * Pure: a comment by someone else on an open issue -> null, { reason } or { reason, unsure }.
  * c = { body, assignee, issue_author }, ctx = { owner, handle, ownerCommented, newest: it is the issue's last comment }.
  * A tracker writes a mention as "@handle" or as a link ".../profiles/handle".
  */
+/** A comment that names something stopping the work: "blocked by", "on hold", "waiting on/for", "back to Backlog", "can't … until". */
+export const BLOCKER = /\bblock(?:ed|ing|er)\b|\bon hold\b|\bwaiting (?:on|for)\b|\bback to backlog\b|\bcan(?:'|no)t\b[^.\n]{0,60}\buntil\b/i;
+/** The item reason for it; `hq dismiss`/`hq done` refuse such an item unless the note names the task that tracks the unblock. */
+export const BLOCKER_REASON = 'a teammate tagged you and names a blocker: never a status note. Find who unblocks it and make sure a task tracks that (create one if none), reply with that key';
 export function commentVerdict(c, ctx) {
   const body = c.body ?? '';
+  const mention = Boolean(ctx.handle) && new RegExp(`(^|[\\s(>])@${reEsc(ctx.handle)}(?![\\w.+])|/profiles/${reEsc(ctx.handle)}\\b`, 'i').test(body);
+  // A tag plus a blocker hands the owner an unblock, not a status note (a "back to Backlog, blocked by …" note was dismissed and the issue kept riding releases).
+  if (mention && BLOCKER.test(body)) return { blocker: true, reason: BLOCKER_REASON };
   if (c.assignee === ctx.owner) return { reason: 'comment on your issue, no answer yet' };
-  if (ctx.handle && new RegExp(`(^|[\\s(>])@${reEsc(ctx.handle)}(?![\\w.+])|/profiles/${reEsc(ctx.handle)}\\b`, 'i').test(body)) return { reason: 'comment that mentions you, no answer yet' };
+  if (mention) return { reason: 'comment that mentions you, no answer yet' };
   if (c.issue_author !== ctx.owner && !ctx.ownerCommented) return null; // the owner neither filed nor wrote on this issue
   if (!ctx.newest) return null; // a later comment carries the conversation
   if (/(^|[\s(>])@[a-z][\w.]*|\/profiles\/[\w.]+/i.test(body)) return null; // tagged at someone else
@@ -133,7 +142,7 @@ export const RULES = {
           ownerCommented: Boolean(get('SELECT 1 FROM comments WHERE source = ? AND issue_key = ? AND author = ?', c.source, c.issue_key, owner)),
           newest: !get('SELECT 1 FROM comments WHERE source = ? AND issue_key = ? AND at > ?', c.source, c.issue_key, c.at) });
         if (!v) return [];
-        return [{ ref: `comment:${c.source}:${c.id}`, role: 'pm', kind: 'comment', source: c.source, who: c.author_name ?? c.author, summary: `${c.issue_key} ${c.title}: ${c.body}`, link: c.url, reason: v.reason, at: c.at, ...(v.unsure ? { unsure: true } : {}) }];
+        return [{ ref: `comment:${c.source}:${c.id}`, role: 'pm', kind: 'comment', source: c.source, who: c.author_name ?? c.author, summary: `${c.issue_key} ${c.title}: ${readableTags(c.body)}`, link: c.url, reason: v.reason, at: c.at, ...(v.unsure ? { unsure: true } : {}) }];
       });
   },
   /** A new issue nobody owns yet. */
@@ -208,6 +217,10 @@ export function item(idOrRef) {
 
 export function setStatus(idOrRef, status, fields = {}) {
   const it = item(idOrRef);
+  // A teammate's blocker addressed to the owner closes only with the key of the task that tracks the unblock (not the issue's own key).
+  const own = it.summary?.match(/^[A-Z][A-Z0-9]*-\d+/)?.[0];
+  if (['done', 'dismissed'].includes(status) && it.reason === BLOCKER_REASON && !(fields.note ?? '').match(/\b[A-Z][A-Z0-9]*-\d+\b/g)?.some((k) => k !== own))
+    throw new Error(`${it.ref} is a blocker a teammate handed you: ${status} needs --note naming the task (not ${own ?? 'the issue itself'}) that tracks the unblock, e.g. "K-12 tracks it, replied"`);
   run('UPDATE items SET status = ?, note = coalesce(?, note), draft = coalesce(?, draft), confidence = coalesce(?, confidence), updated = ? WHERE ref = ?',
     status, fields.note ?? null, fields.draft ?? null, fields.confidence ?? null, new Date().toISOString(), it.ref);
   return item(it.ref);
