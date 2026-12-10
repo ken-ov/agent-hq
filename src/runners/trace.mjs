@@ -13,6 +13,25 @@ export const WORK = /\bgit\s+(-C\s+\S+\s+)?(commit|push|merge|cherry-pick|revert
 const WORK_MCP = /(create|update|add|delete|remove|send|reply|post|assign|archive|complete|merge)/i;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
+// A shell command that writes a file is an edit too: a session that wrote its notes with a heredoc was judged "no-op: no matching
+// edit". Scratch targets (/tmp, /dev/*, fd dups) are not, nor is a `>` inside a heredoc body.
+const SCRATCH = /^(\/dev\/|\/tmp\/|\/private\/tmp\/|\/var\/folders\/|\$TMPDIR|\$\{TMPDIR|&)/;
+const pathLike = (p) => /\//.test(p) || /\.\w{1,8}$/.test(p);
+/** Pure: the files a shell command writes (redirects, tee, cp/mv targets, a quoted path given to writeFileSync/open(..., 'w')). */
+export function shellWrites(cmd = '') {
+  const out = new Set();
+  const add = (p) => { const q = String(p ?? '').replace(/^['"]|['"]$/g, ''); if (q && !SCRATCH.test(q) && pathLike(q) && !/^[\d.]+$/.test(q)) out.add(q); };
+  // inline scripts first, on the full text: the path is a quoted literal inside the call
+  for (const m of cmd.matchAll(/\b(?:writeFileSync|appendFileSync)\(\s*['"`]([^'"`]+)['"`]/g)) add(m[1]);
+  for (const m of cmd.matchAll(/\bopen\(\s*['"]([^'"]+)['"]\s*,\s*['"][wa]/g)) add(m[1]);
+  // shell syntax only outside heredoc bodies
+  const sh = cmd.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\2(?=\n|$)/g, '<<HEREDOC$3');
+  for (const m of sh.matchAll(/(?:^|[\s;&|(])\d?>{1,2}\s*([^\s;&|<>()]+)/g)) add(m[1]);
+  for (const m of sh.matchAll(/\btee\s+(?:-a\s+)?([^\s;&|<>()]+)/g)) add(m[1]);
+  for (const m of sh.matchAll(/\b(?:cp|mv)\s+(?:-\w+\s+)*[^\s;&|<>()]+\s+([^\s;&|<>()-][^\s;&|<>()]*)/g)) add(m[1]);
+  return [...out];
+}
+
 const one = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 export const weighted = (t) => Math.round((t.input ?? 0) + 1.25 * (t.cacheWrite ?? 0) + 0.1 * (t.cacheRead ?? 0) + 5 * (t.output ?? 0));
 
@@ -49,6 +68,7 @@ export function claudeStreamTrace() {
           if (c.name === 'Bash' && typeof cmd === 'string' && WORK.test(cmd)) t.work.push(one(cmd, 220));
           else if (EDIT_TOOLS.has(c.name) && c.input?.file_path) files.add(String(c.input.file_path).replace(homedir(), '~'));
           else if (/^mcp__/.test(c.name) && WORK_MCP.test(c.name.split('__').at(-1))) t.work.push(one(`${c.name.split('__').slice(1).join(' ')} ${JSON.stringify(c.input ?? {})}`, 220));
+          if (c.name === 'Bash' && typeof cmd === 'string') for (const p of shellWrites(cmd)) files.add(p.replace(homedir(), '~'));
         }
       }
       if (e.type === 'result') {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { loadConfig } from '../src/core/config.mjs';
 import { run, get, kv } from '../src/core/store.mjs';
 import { init, logRun } from '../src/core/workspace.mjs';
-import { claudeStreamTrace, textTrace } from '../src/runners/trace.mjs';
+import { claudeStreamTrace, textTrace, shellWrites } from '../src/runners/trace.mjs';
 import { dossier, parseVerdict, pending, judgePending, judgeDue } from '../src/core/judge.mjs';
 import { tally, changeEffect, effect, effectText } from '../src/core/effect.mjs';
 import { failsInRow, attention, stageOf, agentsHealth } from '../src/core/health.mjs';
@@ -33,6 +33,21 @@ test('the Claude stream trace sees tool calls, state-changing commands, edits, t
   assert.equal(r.tokens.weighted, Math.round(150 + 0.1 * 1000 + 5 * 30));
   assert.equal(r.last, 'PR opened.');
   assert.equal(textTrace('a\nb\n').last, 'a / b');
+});
+
+test('a Bash write to a real file is an edited file; scratch paths, fd dups and heredoc bodies are not', () => {
+  // A session that wrote two task notes with a heredoc was judged "no-op: no matching edit": only Edit/Write counted.
+  const t = claudeStreamTrace();
+  const bash = (command) => ({ type: 'tool_use', name: 'Bash', input: { command } });
+  t.line(JSON.stringify({ type: 'assistant', message: { id: 'w1', content: [
+    bash("cat > notes/team/T-15.md <<'EOF'\n# T-15\n> quoted line -> see notes/x.md\nif a > b: pass\nEOF"),
+    bash('node bin/x.mjs 2>&1 | tail -5; echo ok > /dev/null; cat > /tmp/scratch.md <<EOF\nx\nEOF'),
+    bash('git log --oneline | tee -a state/notes.log'),
+    bash("node -e \"require('fs').writeFileSync('notes/team/T-16.md', 'x')\""),
+    bash('echo x >> runs/a/b.md && ls -la > out.txt'),
+  ] } }));
+  assert.deepEqual(t.done().files.sort(), ['notes/team/T-15.md', 'notes/team/T-16.md', 'out.txt', 'runs/a/b.md', 'state/notes.log']);
+  assert.deepEqual(shellWrites('jq . a.json | head => x; python3 - <<EOF\nopen("/tmp/y.json", "w")\nEOF'), []);
 });
 
 test('a verdict counts only when its quotes are in the dossier and a miss names a cause', () => {
