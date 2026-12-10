@@ -115,7 +115,7 @@ test('the release train posts only its announcement, top-level, the working day 
 test('with reply.reviewDigest set, a review:<KEY> post is queued, then sent as one list when due (3 h apart, work hours)', async () => {
   const { reviewDigestDue, sendReviewDigest } = await import('../src/core/gates.mjs');
   const ch = cfg.reply.allowedChannels[0];
-  cfg.reply.reviewDigest = { everyMin: 180, hours: '0-24', workDays: [0, 1, 2, 3, 4, 5, 6], channel: ch };
+  cfg.reply.reviewDigest = { everyMin: 180, hours: '0-24', workDays: [0, 1, 2, 3, 4, 5, 6], channel: ch, issueUrl: 'https://tracker.example/issue/' };
   try {
     const before = sent.length;
     const a = await post(cfg, [chat], { channel: ch, key: 'review:T-1', text: 'https://github.com/acme/api/pull/1 fix x', source: 'demo' });
@@ -127,13 +127,33 @@ test('with reply.reviewDigest set, a review:<KEY> post is queued, then sent as o
     const r = await sendReviewDigest(cfg, [chat]);
     assert.equal(r.sent, true);
     assert.equal(sent.length, before + 1);
-    assert.equal(sent.at(-1).text, 'PRs for review (2):\n• https://github.com/acme/api/pull/1 fix x\n• https://github.com/acme/web/pull/2 fix y');
+    assert.equal(sent.at(-1).text, '*PRs for review (2)*\n• <https://tracker.example/issue/T-1|T-1> <https://github.com/acme/api/pull/1|api#1>: fix x\n• <https://tracker.example/issue/T-2|T-2> <https://github.com/acme/web/pull/2|web#2>: fix y fix x');
     await post(cfg, [chat], { channel: ch, key: 'review:T-3', text: 'https://github.com/acme/api/pull/3 z', source: 'demo' });
     assert.equal(reviewDigestDue(cfg), false, 'the next digest waits 3 h');
     assert.equal(reviewDigestDue(cfg, new Date(Date.now() + 181 * 60e3)), true);
     cfg.reply.reviewDigest.hours = '0-0';
     assert.equal(reviewDigestDue(cfg, new Date(Date.now() + 181 * 60e3)), false, 'outside the hours nothing is sent');
   } finally { delete cfg.reply.reviewDigest; }
+});
+
+test('review digest: every link hidden in its label, agent openers dropped, one `key PR(s): summary` line per ping', async () => {
+  const { composeDigest } = await import('../src/core/gates.mjs');
+  const B = 'https://tracker.example/issue/';
+  const ping = (id, key, text) => ({ id, key: `review:${key}`, text });
+  const rd = composeDigest([
+    ping('r1', 'T-1364', 'Hello, review request: <https://github.com/acme/api/pull/1323|api#1323> for <https://tracker.example/issue/T-1364|T-1364>: an agent can relist an unpaid lease.'),
+    ping('r2', 'T-1731', 'PR for review: https://github.com/acme/web/pull/2828 — T-1731 rc twin of #2709'),
+    ping('r3', 'T-933', 'T-933 image optimizer serves WebP only:\nhttps://github.com/acme/web/pull/2829 (rc)\nhttps://github.com/acme/web/pull/2830 (main)'),
+    ping('r4', 'T-1689', 'T-1689: keep the deploy .env out of the Docker image (web https://github.com/acme/web/pull/2831, site https://github.com/acme/site/pull/313)'),
+    ping('r5', 'T-1048', 'T-1048 (BE): internal notes. https://github.com/acme/api/pull/1322 into rc, CI green. Needs a review.'),
+  ], 1900, B).text;
+  assert.equal(rd, ['*PRs for review (5)*',
+    `• <${B}T-1364|T-1364> <https://github.com/acme/api/pull/1323|api#1323>: an agent can relist an unpaid lease`,
+    `• <${B}T-1731|T-1731> <https://github.com/acme/web/pull/2828|web#2828>: rc twin of #2709`,
+    `• <${B}T-933|T-933> <https://github.com/acme/web/pull/2829|web#2829> (rc), <https://github.com/acme/web/pull/2830|web#2830> (main): image optimizer serves WebP only`,
+    `• <${B}T-1689|T-1689> <https://github.com/acme/web/pull/2831|web#2831>, <https://github.com/acme/site/pull/313|site#313>: keep the deploy .env out of the Docker image`,
+    `• <${B}T-1048|T-1048> <https://github.com/acme/api/pull/1322|api#1322> (rc): internal notes`].join('\n'));
+  assert.doesNotMatch(rd.replace(/<https?:\/\/[^>|]+\|[^>]+>/g, ''), /https?:\/\//, 'no bare URL');
 });
 
 test('two posts with one key at the same moment: one is sent, the other is refused; a failed send frees the key', async () => {

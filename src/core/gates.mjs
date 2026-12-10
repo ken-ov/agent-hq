@@ -151,26 +151,78 @@ export function reviewDigestDue(cfg, d = new Date()) {
   return !last || d - new Date(last) >= (rd.everyMin ?? 180) * 60e3;
 }
 
-/** Pure: one list, one line per PR URL (deduplicated); a ping with no URL keeps its text on one line. */
-export function composeDigest(rows, max = 1900) {
-  const lines = []; const ids = []; const seen = new Set();
+// One ping -> ONE tidy line, same shape every time (every URL hidden behind its label; agent filler such as "PR for review:",
+// "Hello, review request:", "CI green, needs a review" dropped):
+//   • <issue|T-933> <pr|web#2829> (rc), <pr|web#2830> (main): image optimizer serves WebP only
+// The issue link needs reply.reviewDigest.issueUrl (the tracker's issue URL prefix); without it the key stays plain text.
+const PR_RE = /github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)/;
+const KEY_RE = /\b([A-Z][A-Z0-9]+-\d+)\b/;
+const BRANCH = '(rc|main|master|prod|production|staging)';
+
+/** Pure: one ping → { key, prs:[{url, label, branch}], summary }. */
+export function parsePing(e) {
+  let text = String(e.text ?? '').replace(/\s*\n\s*/g, ' ').trim();
+  const key = ([e.key, ...(e.keys ?? [])].filter(Boolean).map((k) => String(k).split(':')[1]).find(Boolean)) ?? text.match(KEY_RE)?.[1] ?? null;
+  const prs = [];
+  const mark = (url, label) => {
+    const m = url.match(PR_RE);
+    if (!m) return /linear\.app/.test(url) ? ` ${url.match(KEY_RE)?.[1] ?? ''} ` : (label ?? url);
+    const clean = `https://github.com/${url.split('github.com/')[1].split(/[?#]/)[0]}`.replace(/\/(files|commits|checks)$/, '');
+    let i = prs.findIndex((x) => x.url === clean);
+    if (i < 0) i = prs.push({ url: clean, label: `${m[1]}#${m[2]}`, branch: null }) - 1;
+    return ` \u0000${i + 1}\u0000 `;
+  };
+  // links in every spelling → a marker that remembers the PR; a Linear link → its key (dropped below); another link → its label
+  text = text.replace(/<(https?:\/\/[^|>\s]+)(?:\|([^>]*))?>/g, (_, u, l) => mark(u, l))
+    .replace(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, (_, l, u) => mark(u, l))
+    .replace(/https?:\/\/[^\s\u0000]+/g, (u) => { const t = u.replace(/[),.;:]+$/, ''); return mark(t) + u.slice(t.length); });
+  // "(rc)" / "into rc" right after a PR → its branch; a repo name right before it → dropped (the label carries it)
+  text = text.replace(new RegExp(`\\u0000(\\d+)\\u0000\\s*(?:\\(${BRANCH}\\)|(?:into|→|->)\\s+${BRANCH}\\b)`, 'gi'), (_, i, a, b) => { prs[i - 1].branch = (a ?? b).toLowerCase(); return ` \u0000${i}\u0000 `; });
+  text = text.replace(/\b[\w-]+\s+(?=\u0000\d+\u0000)/g, (w) => (prs.some((p) => p.label.startsWith(w.trim() + '#')) ? '' : w));
+  let s = text.replace(/\u0000\d+\u0000/g, ' ');
+  if (key) s = s.replace(new RegExp(`\\b(?:for\\s+)?${key}\\b(?:\\s*\\((?:BE|FE)\\))?`, 'g'), ' ');
+  s = s.replace(/^\s*(?:hello|hi|hey)\b[,!]?\s*/i, '')
+    .replace(/\b(?:prs?\s+for\s+review|review\s+request|please\s+review|prs?|review)\s*:/gi, ' ')
+    .replace(/\b(?:CI(?:\s+is)?\s+green|needs?\s+(?:a\s+)?review|ready\s+for\s+review)\b\.?/gi, ' ')
+    .replace(/\(\s*[,;·/]*\s*\)/g, ' ').replace(/\s+([,.;:)])(?=\s|$)/g, '$1').replace(/\(\s+/g, '(')
+    .replace(/(?:^|\s)[,;:·—–-]+(?=\s|$)/g, ' ').replace(/\s{2,}/g, ' ').trim()
+    .replace(/^[\s,;:·—–.-]+|[\s,;:·—–-]+$/g, '').replace(/\.$/, '').trim();
+  if (s.length > 160) s = `${s.slice(0, 159).replace(/\s+\S*$/, '')}…`;
+  return { key, prs, summary: s };
+}
+
+/** Pure: the one digest line for a parsed ping (no bullet). */
+export function digestLine({ key, prs, summary }, base = null) {
+  const k = key ? (base ? `<${base}${key}|${key}>` : key) : null;
+  const p = prs.map((x) => `<${x.url}|${x.label}>${x.branch ? ` (${x.branch})` : ''}`).join(', ');
+  const head = [k, p].filter(Boolean).join(' ');
+  return summary ? (head ? `${head}: ${summary}` : summary) : head;
+}
+
+/** Pure: the digest text and the ids it carries. One line per ping; a PR already listed is not listed twice; entries that do
+ *  not fit in `max` chars wait for the next digest. */
+export function composeDigest(rows, max = 1900, base = null) {
+  const lines = []; const ids = []; const seenPr = new Set(); const seenLine = new Set();
+  const head = (n) => `*PRs for review (${n})*`;
   for (const e of rows) {
-    const text = String(e.text ?? '').trim();
-    const urls = text.split('\n').map((l) => l.trim().replace(/^[-•*]\s*/, '')).filter((l) => /\/pull\/\d+/.test(l));
-    const add = (urls.length ? urls : [text.replace(/\s*\n\s*/g, ' ')]).filter((l) => l && !seen.has(l));
-    const next = [...lines, ...add.map((l) => `• ${l}`)];
-    if (ids.length && [`PRs for review (${next.length}):`, ...next].join('\n').length > max) break;
-    add.forEach((l) => seen.add(l)); lines.splice(0, lines.length, ...next); ids.push(e.id);
+    const p = parsePing(e);
+    const all = p.prs.length; p.prs = p.prs.filter((x) => !seenPr.has(x.url));
+    const l = p.prs.length || !all ? digestLine(p, base) : '';
+    const add = l && !seenLine.has(l) ? [l] : [];
+    const next = [...lines, ...add.map((x) => `• ${x}`)];
+    if (ids.length && [head(next.length), ...next].join('\n').length > max) break;
+    p.prs.forEach((x) => seenPr.add(x.url)); add.forEach((x) => seenLine.add(x));
+    lines.splice(0, lines.length, ...next); ids.push(e.id);
   }
-  return { text: lines.length ? [`PRs for review (${lines.length}):`, ...lines].join('\n') : '', ids };
+  return { text: lines.length ? [head(lines.length), ...lines].join('\n') : '', ids };
 }
 
 /** Post the pending review pings as one message (the dispatcher calls it when reviewDigestDue). */
 export async function sendReviewDigest(cfg, adapters) {
   const rows = all('SELECT * FROM review_batch WHERE digest_at IS NULL ORDER BY at');
-  const { text, ids } = composeDigest(rows);
-  if (!text) return { sent: false };
   const rd = cfg.reply.reviewDigest;
+  const { text, ids } = composeDigest(rows, 1900, rd.issueUrl ?? null);
+  if (!text) return { sent: false };
   const r = await post(cfg, adapters, { channel: rd.channel ?? rows[0].channel, text, source: rows[0].source ?? undefined, digest: true });
   const at = new Date().toISOString();
   for (const id of ids) run('UPDATE review_batch SET digest_at = ? WHERE id = ?', at, id);
