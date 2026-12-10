@@ -24,6 +24,7 @@ import * as sess from './sessions.mjs';
 import { liveReport, idleNoBlocker } from './team-activity.mjs';
 import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
 import { plan as stakeholderPlan, queue as stakeholderQueue } from './stakeholders.mjs';
+import { probeMcp, MCP_EVERY_MIN } from './mcp-health.mjs';
 // A write to the sessions table never stops an agent.
 const safe = (fn) => { try { return fn(); } catch { return undefined; } };
 
@@ -213,6 +214,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
   let answering = null;
   let digesting = null;
   let informing = null;
+  let probing = null;
 
   async function sync(force = false) {
     const every = (cfg.dispatcher.syncEveryMin ?? 5) * 60e3;
@@ -385,6 +387,12 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     // an approval channel queues them in the outbox for the owner.
     if (!informing && safe(() => stakeholderPlan(cfg).length)) {
       informing = stakeholderQueue(cfg, adapters).then((n) => n && log(`stakeholder loop: ${n} post(s) queued or sent`)).catch((e) => log(`stakeholder loop failed: ${e.message}`)).finally(() => { informing = null; });
+    }
+    // The MCP servers the Claude Code sessions load (mcp-health.mjs): hourly, beside the agents, each one a source `mcp:<name>`.
+    if (!probing && cfg.runner.type === 'claude-code' && Date.now() - Date.parse(kv('mcp:last') ?? 0) >= MCP_EVERY_MIN * 60e3) {
+      kv('mcp:last', nowIso());
+      probing = probeMcp().then((r) => { for (const x of r) if (!x.ok || x.repaired) log(`mcp ${x.name}: ${x.ok ? `repaired (${x.repaired})` : x.error}`); })
+        .catch((e) => log(`mcp probe failed: ${e.message}`)).finally(() => { probing = null; });
     }
     // The outcome judge runs beside the agents, never blocking a tick, one pass at a time.
     if (!judging && safe(() => judgeDue(cfg, runner))) {

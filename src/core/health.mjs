@@ -53,9 +53,10 @@ export function attention(cfg, now = Date.now()) {
   const every = (cfg.dispatcher?.syncEveryMin ?? 5);
   const enabled = Object.entries(cfg.adapters ?? {}).filter(([, o]) => o?.enabled).map(([id]) => id);
   for (const s of sources()) {
-    if (!enabled.includes(s.id)) continue;
-    if (s.fails) out.push({ kind: 'source', text: `${s.id}: ${s.fails} failed sync(s) in a row: ${s.last_error}` });
-    else if (s.last_ok && now - Date.parse(s.last_ok) > 4 * every * 60e3) out.push({ kind: 'source', text: `${s.id} last synced ${Math.round((now - Date.parse(s.last_ok)) / 60e3)} min ago (every ${every} min): is the dispatcher running?` });
+    const mcp = s.id.startsWith('mcp:'); // probed hourly (mcp-health.mjs): only a failure counts, never its age
+    if (!enabled.includes(s.id) && !mcp) continue;
+    if (s.fails) out.push({ kind: 'source', text: `${s.id}: ${s.fails} failed ${mcp ? 'start' : 'sync'}(s) in a row: ${s.last_error}` });
+    else if (!mcp && s.last_ok && now - Date.parse(s.last_ok) > 4 * every * 60e3) out.push({ kind: 'source', text: `${s.id} last synced ${Math.round((now - Date.parse(s.last_ok)) / 60e3)} min ago (every ${every} min): is the dispatcher running?` });
   }
   const limit = kv('limit:until');
   if (limit && Date.parse(limit) > now) out.push({ kind: 'limit', text: `usage limit until ${new Date(limit).toLocaleString('sv').slice(0, 16)}: no session starts` });
