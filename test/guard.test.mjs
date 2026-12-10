@@ -40,6 +40,20 @@ test('dangerous shell commands are refused; merge only with allowMerge', () => {
   assert.equal(d('dev', 'Bash', { command: 'git status && ls -la' }).allow, true);
 });
 
+test('allowMerge "release": only a release-please PR with version files and green CI merges', async () => {
+  const { releaseVerdict, mergeTarget } = await import('../src/core/release-pr.mjs');
+  const c = { agents: [{ id: 'train', allowMerge: 'release' }] };
+  const url = 'https://github.com/acme/web/pull/321';
+  const rp = (o = {}) => ({ state: 'OPEN', headRefName: 'release-please--branches--main', title: 'chore(main): release 1.14.1', statusCheckRollup: [{ name: 'ci', conclusion: 'SUCCESS' }], files: [{ path: 'CHANGELOG.md' }, { path: 'package.json' }], ...o });
+  const m = (pr, cmd = `gh pr merge ${url} --merge`) => decide(c, 'train', 'Bash', { command: cmd }, HOME, { releaseCheck: () => releaseVerdict(pr) });
+  assert.equal(m(rp()).allow, true);
+  assert.match(m(rp({ files: [{ path: 'src/a.ts' }] })).reason, /more than version files/);
+  assert.match(m(rp({ headRefName: 'fix/x', title: 'fix: x' })).reason, /not a release-please PR/);
+  assert.match(m(rp({ statusCheckRollup: [{ name: 'ci', conclusion: 'FAILURE' }] })).reason, /not green/);
+  assert.match(mergeTarget('gh pr merge 3'), /full URL/);
+  assert.equal(d('dev', 'Bash', { command: `gh pr merge ${url}` }).allow, false);
+});
+
 test('shell writes into protected paths are refused', () => {
   assert.deepEqual(shellWriteTargets('echo x > .env; ls 2>/dev/null'), ['.env']);
   assert.equal(d('dev', 'Bash', { command: "sed -i '' s/a/b/ hq.config.json" }).allow, false);

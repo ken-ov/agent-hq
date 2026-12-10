@@ -11,6 +11,7 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prodWriteRefusal } from './prod-write.mjs';
+import { releaseMergeRefusal } from './release-pr.mjs';
 
 export const DEFAULT_PROTECTED = ['hq.config.json', '.env', '.env.*', 'src/**', 'bin/**', 'playbook/expectations.md', 'playbook/roles.md', 'playbook/rules/**', 'playbook/judge.md'];
 
@@ -19,7 +20,7 @@ export const DEFAULT_DENY = [
   { pattern: 'git\\s+reset\\s+--hard', why: 'discards work; use a new commit or ask the owner' },
   { pattern: 'git\\s+clean\\s+-\\w*f', why: 'deletes untracked files' },
   { pattern: '\\brm\\s+-\\w*r\\w*f?\\s+(/|~|\\$HOME)(\\s|$)', why: 'recursive delete of a root or home directory' },
-  { pattern: '\\bgh\\s+pr\\s+merge\\b', why: 'merging is the owner\'s or a reviewer\'s call; set agent.allowMerge to permit it' , unless: 'allowMerge' },
+  { pattern: '\\bgh\\s+pr\\s+merge\\b', why: 'merging is the owner\'s or a reviewer\'s call; set agent.allowMerge to permit it ("release": release-please PRs only)' , unless: 'allowMerge' },
   { pattern: '(curl|wget)[^|]*\\|\\s*(ba|z)?sh', why: 'piping a download into a shell' },
   { pattern: 'chat\\.postMessage|hooks\\.slack\\.com|api\\.telegram\\.org/bot', why: 'post through `hq post` / `hq reply`, which carry the gates' },
 ];
@@ -34,9 +35,10 @@ export function globToRe(glob) {
 const matches = (globs, rel) => globs.some((g) => globToRe(g).test(rel));
 
 /**
- * decide(cfg, agentId, toolName, toolInput, home) -> { allow: true } | { allow: false, reason }
+ * decide(cfg, agentId, toolName, toolInput, home, opts) -> { allow: true } | { allow: false, reason }
+ * opts.releaseCheck(command) -> reason | null: reads the PR an `allowMerge: "release"` agent merges (gh by default; tests inject it).
  */
-export function decide(cfg, agentId, tool, input = {}, home = process.cwd()) {
+export function decide(cfg, agentId, tool, input = {}, home = process.cwd(), opts = {}) {
   const agent = cfg.agents?.find((a) => a.id === agentId);
   if (!agent) return { allow: false, reason: `unknown agent "${agentId}" (not in hq.config.json): refusing every tool call` };
   // No agent rewrites its own procedure or any reviewer's: an improver may change how others work, never how it is judged.
@@ -59,7 +61,13 @@ export function decide(cfg, agentId, tool, input = {}, home = process.cwd()) {
     const cmd = String(input.command ?? '');
     for (const rule of [...DEFAULT_DENY, ...(cfg.guard?.deny ?? []), ...(agent.deny ?? [])]) {
       const r = typeof rule === 'string' ? { pattern: rule, why: 'denied by config' } : rule;
-      if (r.unless && agent[r.unless]) continue;
+      if (r.unless && agent[r.unless] === true) continue;
+      // allowMerge "release": the agent lands release-please PRs itself (version files only, CI green), never other merges.
+      if (r.unless === 'allowMerge' && agent.allowMerge === 'release' && new RegExp(r.pattern, 'i').test(cmd)) {
+        const why = (opts.releaseCheck ?? releaseMergeRefusal)(cmd);
+        if (why) return { allow: false, reason: `refused: ${agent.id} merges only release-please PRs: ${why}` };
+        continue;
+      }
       if (new RegExp(r.pattern, 'i').test(cmd)) return { allow: false, reason: `refused: ${r.why} (${r.pattern})` };
     }
     // On production a check is navigate + GET only: no write call to a guard.prodHosts host unless the agent has allowProdWrite.

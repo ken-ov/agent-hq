@@ -77,7 +77,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
       "cwd": "../my-repo",                 // folder the session starts in (relative to the install)
       "writable": ["../my-repo/**"],       // extra paths it may write (guard)
       "deny": [{ "pattern": "terraform\\s+apply", "why": "infra changes need the owner" }],
-      "allowMerge": false,                 // permit `gh pr merge`
+      "allowMerge": false,                 // permit `gh pr merge`; "release" = only release-please PRs (version files, CI green), so a
+                                           // repo that deploys on a release is not left with merged-but-unreleased code
       "allowProdWrite": false,             // permit write calls to guard.prodHosts
       "enabled": true
     }
