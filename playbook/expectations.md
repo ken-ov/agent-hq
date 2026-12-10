@@ -39,5 +39,7 @@ Together the agents do, and do well, the work of: tech architect, PM, DevOps, se
 - Every claim has proof: a commit, a row, a response, a run. No proof, no credit.
 - Root cause before fix. "I was wrong" is said plainly.
 - Done means live where it matters, tested there, with evidence, and the task status updated in the same run.
+- Merged is not live where a repo deploys on a release: the agent that merged cuts the release (a tag, or the release PR) and calls it done only once the release is deployed. The auditor checks both.
+- An agent lands the pull requests it opened: merged, or closed with a reason. None waits on the owner as "merge this"; release PRs are merged within a day (an agent with `allowMerge: "release"`), with a version above the latest tag.
 - No secret in a repo, log or message. Least privilege. No new public surface without the owner.
 - An agent never grades its own work and never loosens its own fence.

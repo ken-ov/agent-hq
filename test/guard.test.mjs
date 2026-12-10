@@ -50,6 +50,8 @@ test('allowMerge "release": only a release-please PR with version files and gree
   assert.match(m(rp({ files: [{ path: 'src/a.ts' }] })).reason, /more than version files/);
   assert.match(m(rp({ headRefName: 'fix/x', title: 'fix: x' })).reason, /not a release-please PR/);
   assert.match(m(rp({ statusCheckRollup: [{ name: 'ci', conclusion: 'FAILURE' }] })).reason, /not green/);
+  assert.match(m(rp({ latestTag: 'v1.14.1' })).reason, /not above the latest tag/);
+  assert.equal(m(rp({ latestTag: 'v1.14.0' })).allow, true);
   assert.match(mergeTarget('gh pr merge 3'), /full URL/);
   assert.equal(d('dev', 'Bash', { command: `gh pr merge ${url}` }).allow, false);
 });
