@@ -91,6 +91,10 @@ export function verdicts(text = '') {
 // `owner` with the question. A redo item is refused: handing the fix to another agent is how misses sat for days.
 const SHA = /\bfixed\s+([0-9a-f]{7,40})\b/;
 const ACTION = /\bfixed\s+[0-9a-f]{7,40}\b|(^|\s)#\d+\b|\b(?!R-)[A-Z][A-Z0-9]*-\d+\b|\bowner\b/;
+// The leak: a miss is also the agent whose job it was and that let it through. Fixing only the symptom leaves that agent to let the
+// next one through. Every miss names that agent and the change to it: `leak: <agent> fixed <sha>` or `leak: <agent> #<n>`, or
+// `leak: owner <why>` when only an owner-held fence can close it.
+const LEAK = /\bleak:\s*([a-z][a-z0-9-]*)\s+(fixed\s+([0-9a-f]{7,40})|#\d+)\b|\bleak:\s*owner\b/;
 /** Pure: the rows that keep the audit open, [{ id, why }]: no verdict, a verdict with no evidence, a miss nothing carries. */
 export function open(rows = [], v = {}, { shaOk = () => true } = {}) {
   const out = [];
@@ -100,6 +104,8 @@ export function open(rows = [], v = {}, { shaOk = () => true } = {}) {
     else if (x.evidence.length < MIN_EVIDENCE) out.push({ id: r.id, why: `the evidence is under ${MIN_EVIDENCE} characters: say what you checked and what it showed` });
     else if (x.verdict === 'miss' && !ACTION.test(x.action)) out.push({ id: r.id, why: /\bR-\d+\b/.test(x.action) ? 'a redo item is not a fix: fix it now and write `fixed <sha>` (or `#<n>` for a pull request), a product task key, or `owner` with the question' : 'a miss with no action: `fixed <sha>`, `#<n>`, a product task key, or `owner` with the question' });
     else if (x.verdict === 'miss' && SHA.test(x.action) && !shaOk(SHA.exec(x.action)[1])) out.push({ id: r.id, why: `commit ${SHA.exec(x.action)[1]} is not in the workspace repo: commit the fix first` });
+    else if (x.verdict === 'miss' && !LEAK.test(x.action)) out.push({ id: r.id, why: 'a miss with no leak fix: which agent was given this job and let it through? Fix that agent (its gate, playbook or code) and write `leak: <agent> fixed <sha>` or `leak: <agent> #<n>` (`leak: owner <why>` only for an owner-held fence)' });
+    else if (x.verdict === 'miss' && LEAK.exec(x.action)?.[3] && !shaOk(LEAK.exec(x.action)[3])) out.push({ id: r.id, why: `leak commit ${LEAK.exec(x.action)[3]} is not in the workspace repo: commit the agent fix first` });
   }
   return out;
 }

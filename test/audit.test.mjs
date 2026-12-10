@@ -53,7 +53,7 @@ test('the audit stays open for a row with no verdict, a ? line, thin evidence or
   const left = (l2, l3) => open(rows, verdicts(`- AGENT:triage | ok | read runs/triage/a.md, PR 12 is merged as it says | \n${l2}\n${l3}\n`)).map((x) => x.id).join();
   assert.equal(left('- WORK:K-1 | ? | | ', ''), 'WORK:K-1,HOST:disk');
   assert.equal(left('- WORK:K-1 | ok | fine | ', '- HOST:disk | miss | df shows 0.3 GB free, the floor is 10 | someone should look'), 'WORK:K-1,HOST:disk');
-  assert.equal(left('- WORK:K-1 | miss | never picked in 9 days, the file is a stub | fixed 1a2b3c4 in the dispatcher gate', '- HOST:disk | miss | df shows 0.3 GB free, the floor is 10 | owner: delete the old dumps?'), '');
+  assert.equal(left('- WORK:K-1 | miss | never picked in 9 days, the file is a stub | fixed 1a2b3c4 in the dispatcher gate; leak: dispatcher fixed 1a2b3c4', '- HOST:disk | miss | df shows 0.3 GB free, the floor is 10 | owner: delete the old dumps? leak: owner only the owner deletes'), '');
   assert.equal(left('- WORK:K-1 | stale | closed in the tracker this morning | ', '- HOST:disk | ok | df shows 40 GB free now, checked 15:00 | '), '');
 });
 
@@ -149,9 +149,10 @@ test('every 3 hours: the slot of a time, a STATE row per maybe-live ticket, a TO
   const one = [{ id: 'STATE:K-1' }];
   const why = (action, o) => open(one, verdicts(`- STATE:K-1 | miss | deployed yesterday, still Ready for Prod | ${action}\n`), o).map((x) => x.why).join();
   assert.match(why('R-12 to triage'), /redo item is not a fix/);
-  assert.equal(why('fixed 1a2b3c4'), '');
-  assert.equal(why('#120 merged'), '');
-  assert.equal(why('K-1 set done'), '');
-  assert.equal(why('owner: is this done?'), '');
+  assert.match(why('fixed 1a2b3c4'), /no leak fix/);
+  assert.equal(why('fixed 1a2b3c4; leak: triage fixed 1a2b3c4'), '');
+  assert.equal(why('#120 merged; leak: builder #120'), '');
+  assert.equal(why('K-1 set done; leak: builder fixed 1a2b3c4'), '');
+  assert.equal(why('owner: is this done? leak: owner fence'), '');
   assert.match(why('fixed 1a2b3c4', { shaOk: () => false }), /not in the workspace repo/);
 });
