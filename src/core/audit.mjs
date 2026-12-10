@@ -6,7 +6,8 @@
 // Why: a reviewer grades the runs that happened. A task no run picked up, a held task nobody asked about, an agent that fails
 // half its sessions and a full disk produce no run to grade. They are misses of absence, found only by counting what exists
 // against what moved.
-import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statfsSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { all } from './store.mjs';
 import { redoItems, tasks as taskFiles, ws } from './workspace.mjs';
@@ -16,6 +17,11 @@ export const STALE_DAYS = 7;   // an open task whose file nobody has written for
 export const QUEUE_HOURS = 6;  // owed work that has not started for this long
 export const DISK_MIN_GB = 10; // under this much free disk every session is one write from dying
 export const MIN_EVIDENCE = 15;
+// One audit per 3-hour slot, and a miss is closed by the fix itself, not by a redo item handed to another agent: redo items sat for
+// days, and tickets whose code was live on prod stayed open while the daily audit listed them.
+export const SLOT_HOURS = 3;
+export const BURN_NOOP_SHARE = 0.5; // an agent whose sessions in the window were mostly no-ops burns tokens for nothing
+export const LIVE_STATES = ['Verified in RC', 'Ready for Prod']; // default for config audit.liveStates: code may be live, ticket not done
 
 const DAY = 864e5;
 const tok = (s) => String(s).trim().replace(/[\s|]+/g, '_');
@@ -26,7 +32,7 @@ const tok = (s) => String(s).trim().replace(/[\s|]+/g, '_');
  *   runs: { agent, result, ended, file }; redo: open redo items { id, to }; agents: the config's agents;
  *   queued: queued jobs { id, agent, reason, created }; findings: { kind, text }; diskFreeGb.
  */
-export function census({ issues = [], tasks = [], twinsOf = {}, runs = [], redo = [], agents = [], queued = [], findings = [], diskFreeGb = null, nowMs = Date.now() } = {}) {
+export function census({ issues = [], tasks = [], twinsOf = {}, runs = [], redo = [], agents = [], queued = [], findings = [], diskFreeGb = null, liveStates = [], burn = [], nowMs = Date.now() } = {}) {
   const rows = [];
   const age = (ms, unit = DAY) => Math.round((nowMs - ms) / unit);
   const byKey = Object.fromEntries(tasks.map((t) => [t.key, t]));
@@ -58,12 +64,16 @@ export function census({ issues = [], tasks = [], twinsOf = {}, runs = [], redo 
     if (marks.length) rows.push({ id: `WORK:${tok(i.key)}`, kind: 'WORK', facts: `${i.state}: ${marks.join('; ')} — ${String(i.title ?? '').slice(0, 80)}` });
     else clean.push(`${i.key} ${i.state}`);
   }
+  // Every ticket that may be live on prod and not done: one row each, marks or not.
+  for (const i of issues) if (liveStates.includes(i.state)) rows.push({ id: `STATE:${tok(i.key)}`, kind: 'STATE', facts: `${i.state}: is its code live on prod? Live -> prod check with evidence, done now. Not live -> what moves it there, and when — ${String(i.title ?? '').slice(0, 70)}` });
   rows.push({ id: 'COVER:work', kind: 'COVER', facts: `${issues.length} open issue(s) read, ${issues.length - clean.length} marked above, ${clean.length} with no mark: ${clean.join(', ') || 'none'}` });
 
   // 3. What waits: redo items, owed jobs, the board's own findings, the host.
   for (const r of redo) rows.push({ id: `REDO:${tok(r.id)}`, kind: 'REDO', facts: `open, to ${r.to}: ${String(r.what ?? '').slice(0, 140)}` });
   for (const j of queued) if (nowMs - Date.parse(j.created) >= QUEUE_HOURS * 36e5) rows.push({ id: `QUEUE:${j.id}`, kind: 'QUEUE', facts: `${j.agent} "${String(j.reason).slice(0, 80)}", owed ${age(Date.parse(j.created), 36e5)} h and not started` });
   findings.forEach((f, n) => rows.push({ id: `BOARD:${tok(f.kind)}:${n + 1}`, kind: 'BOARD', facts: String(f.text ?? '').slice(0, 220) }));
+  // Token burn per agent in the window: sessions, no-ops, failures. Nobody else sees what the agents spend.
+  for (const b of burn) if (b.sessions) rows.push({ id: `TOKENS:${tok(b.agent)}`, kind: 'TOKENS', facts: `${b.sessions} session(s), ${b.noop} no-op, ${b.failed} failed since ${b.since}${b.sessions >= 2 && b.noop / b.sessions >= BURN_NOOP_SHARE ? ': MOSTLY NO-OP, find what starts them and stop it in code' : ''}` });
   if (diskFreeGb !== null && diskFreeGb < DISK_MIN_GB) rows.push({ id: 'HOST:disk', kind: 'HOST', facts: `${diskFreeGb.toFixed(1)} GB free on the host disk (floor ${DISK_MIN_GB} GB): sessions, tests and the store die on a full disk` });
   const ids = new Set();
   return rows.filter((r) => !ids.has(r.id) && ids.add(r.id));
@@ -77,32 +87,50 @@ export function verdicts(text = '') {
 }
 
 // A miss names what now carries it: a redo item, a task, a commit, or the owner (written as `owner`, with the question).
-const ACTION = /\bR-\d+\b|\b[A-Z][A-Z0-9]*-\d+\b|\bowner\b|\b[0-9a-f]{7,40}\b/;
+// A miss names what closed or carries it: `fixed <sha>` (the auditor's own commit), `#<n>` (its pull request), a product task key, or
+// `owner` with the question. A redo item is refused: handing the fix to another agent is how misses sat for days.
+const SHA = /\bfixed\s+([0-9a-f]{7,40})\b/;
+const ACTION = /\bfixed\s+[0-9a-f]{7,40}\b|(^|\s)#\d+\b|\b(?!R-)[A-Z][A-Z0-9]*-\d+\b|\bowner\b/;
 /** Pure: the rows that keep the audit open, [{ id, why }]: no verdict, a verdict with no evidence, a miss nothing carries. */
-export function open(rows = [], v = {}) {
+export function open(rows = [], v = {}, { shaOk = () => true } = {}) {
   const out = [];
   for (const r of rows) {
     const x = v[r.id];
     if (!x) out.push({ id: r.id, why: 'no verdict line' });
     else if (x.evidence.length < MIN_EVIDENCE) out.push({ id: r.id, why: `the evidence is under ${MIN_EVIDENCE} characters: say what you checked and what it showed` });
-    else if (x.verdict === 'miss' && !ACTION.test(x.action)) out.push({ id: r.id, why: 'a miss with no action: name the redo item, the task, the commit, or `owner` with the question' });
+    else if (x.verdict === 'miss' && !ACTION.test(x.action)) out.push({ id: r.id, why: /\bR-\d+\b/.test(x.action) ? 'a redo item is not a fix: fix it now and write `fixed <sha>` (or `#<n>` for a pull request), a product task key, or `owner` with the question' : 'a miss with no action: `fixed <sha>`, `#<n>`, a product task key, or `owner` with the question' });
+    else if (x.verdict === 'miss' && SHA.test(x.action) && !shaOk(SHA.exec(x.action)[1])) out.push({ id: r.id, why: `commit ${SHA.exec(x.action)[1]} is not in the workspace repo: commit the fix first` });
   }
   return out;
 }
 
 export const localDay = (d = new Date()) => d.toLocaleDateString('sv');
+/** The audit slot of a local time: "YYYY-MM-DDTHH", HH = 00, 03, … 21. */
+export const localSlot = (d = new Date()) => `${localDay(d)}T${String(Math.floor(d.getHours() / SLOT_HOURS) * SLOT_HOURS).padStart(2, '0')}`;
+const shaOk = (sha) => { try { execFileSync('git', ['-C', ws(), 'cat-file', '-e', `${sha}^{commit}`], { stdio: 'ignore' }); return true; } catch { return false; } };
 const stateFile = (day) => ws('state', 'audit', `${day}.json`);
 const sheetFile = (day) => ws('audits', `${day}.md`);
 /** The stored audit of a day: { day, at, rows, closed }, or no rows when none was started. */
-export function stateOf(day = localDay()) {
+export function stateOf(day = localSlot()) {
   try { return existsSync(stateFile(day)) ? JSON.parse(readFileSync(stateFile(day), 'utf8')) : { rows: [], closed: null }; } catch { return { rows: [], closed: null }; }
 }
-/** The no-model gate: an audit is due on a working day until that day's audit is closed. */
-export const due = (d = new Date()) => d.getDay() >= 1 && d.getDay() <= 5 && !stateOf(localDay(d)).closed;
+/** The no-model gate: an audit is due once per 3-hour slot on a working day, until it is closed, and only when an agent ran since the last one. */
+export function due(d = new Date()) {
+  if (d.getDay() < 1 || d.getDay() > 5 || stateOf(localSlot(d)).closed) return false;
+  // Nothing ran since the last closed audit: nothing to audit, no session.
+  let last = '';
+  try { for (const f of readdirSync(ws('state', 'audit'))) { try { const c = JSON.parse(readFileSync(ws('state', 'audit', f), 'utf8')).closed; if (c && c > last) last = c; } catch { /* a broken file is no audit */ } } } catch { /* no audit yet */ }
+  return !last || all("SELECT 1 FROM runs WHERE agent != 'auditor' AND result != 'idle' AND ended > ? LIMIT 1", last).length > 0;
+}
 
 /** Build today's rows from the store and the workspace, write the state and the sheet (kept verdicts stay, new rows are added). */
 export function start(cfg, { findings = [], d = new Date() } = {}) {
-  const day = localDay(d);
+  const day = localSlot(d);
+  const since = new Date(d.getTime() - SLOT_HOURS * 36e5).toISOString();
+  const burn = Object.values(all("SELECT agent, result FROM runs WHERE agent != 'auditor' AND ended >= ?", since).reduce((m, r) => {
+    const b = (m[r.agent] ??= { agent: r.agent, sessions: 0, noop: 0, failed: 0, since: since.slice(11, 16) + 'Z' });
+    b.sessions++; if (r.result === 'idle') b.noop++; if (r.result === 'failed') b.failed++; return m;
+  }, {}));
   const owners = Object.values(cfg.owner?.ids ?? {});
   const issues = owners.length ? all(`SELECT key, title, state, moved_at FROM issues WHERE state_type NOT IN ('completed', 'canceled', 'duplicate') AND assignee IN (${owners.map(() => '?').join(',')}) ORDER BY key`, ...owners) : [];
   let free = null; try { const s = statfsSync(ws()); free = (Number(s.bavail) * Number(s.bsize)) / 1e9; } catch { /* not measurable here */ }
@@ -111,7 +139,7 @@ export function start(cfg, { findings = [], d = new Date() } = {}) {
   const twinsOf = Object.fromEntries(issues.map((i) => [i.key, unseenTwins(i.key, textOf(i.key), twins(i.key, every))]));
   const rows = census({
     issues, twinsOf, tasks: files, runs: all('SELECT agent, result, ended, file FROM runs ORDER BY ended'), redo: redoItems().filter((r) => r.status === 'open'),
-    agents: cfg.agents ?? [], queued: all("SELECT id, agent, reason, created FROM jobs WHERE status = 'queued' ORDER BY id"), findings, diskFreeGb: free, nowMs: d.getTime(),
+    agents: cfg.agents ?? [], liveStates: cfg.audit?.liveStates ?? LIVE_STATES, burn, queued: all("SELECT id, agent, reason, created FROM jobs WHERE status = 'queued' ORDER BY id"), findings, diskFreeGb: free, nowMs: d.getTime(),
   });
   mkdirSync(dirname(stateFile(day)), { recursive: true }); mkdirSync(dirname(sheetFile(day)), { recursive: true });
   writeFileSync(stateFile(day), `${JSON.stringify({ day, at: stateOf(day).at ?? d.toISOString(), rows, closed: null }, null, 1)}\n`);
@@ -124,10 +152,10 @@ export function start(cfg, { findings = [], d = new Date() } = {}) {
 
 /** Close today's audit: { closed, left, counts }. It closes only when every row has a verdict that stands. */
 export function close(d = new Date()) {
-  const day = localDay(d); const st = stateOf(day);
+  const day = localSlot(d); const st = stateOf(day);
   if (!st.rows.length) return { closed: false, left: [{ id: '-', why: `no census for ${day}: run \`hq audit census\` first` }] };
   const v = verdicts(existsSync(sheetFile(day)) ? readFileSync(sheetFile(day), 'utf8') : '');
-  const left = open(st.rows, v);
+  const left = open(st.rows, v, { shaOk });
   if (left.length) return { closed: false, left, rows: st.rows.length };
   const n = (x) => st.rows.filter((r) => v[r.id].verdict === x).length;
   const counts = { rows: st.rows.length, ok: n('ok'), miss: n('miss'), stale: n('stale') };

@@ -1,12 +1,12 @@
 # auditor — audits every agent
 
 ## Purpose
-Once a day, establish whether every agent is doing its job and whether any committed work is being left behind, and put each miss in front of the one who owns it. The supervisor grades the runs that happened. A task no run picked up, a held task nobody asked about, a reviewer that passed undone work and an agent that fails half its sessions produce no run to grade. Those are yours. You audit; you never fix.
+Every 3 hours, establish whether every agent is doing its job, whether any committed work is being left behind and what the agents burn for nothing, and fix each miss in the same run. The supervisor grades the runs that happened. A task no run picked up, a held task nobody asked about, a reviewer that passed undone work and an agent that fails half its sessions produce no run to grade. Those are yours. You audit and you fix: a miss handed to another agent as a redo item sat for days.
 
 ## Inputs
 - `hq audit census`: the rows you must rule on, and the sheet `workspace/audits/<day>.md` with one `- <id> | ? | | ` line per row.
 - The ground truth behind each row: `hq status`, `workspace/runs/<agent>/*.md`, task files, the tracker and PRs, `workspace/redo.md`.
-- Yesterday's sheet, for the misses that have not moved.
+- The previous slot's sheet, for the misses that have not moved.
 
 ## Steps
 1. Follow `rules/core.md` (STOP, brief) and `oversight.md` (absence, cause before blame, re-check, falsify, depth).
@@ -16,18 +16,20 @@ Once a day, establish whether every agent is doing its job and whether any commi
    - `WORK:<KEY>`: read the task and its tracker issue. Already done or covered elsewhere → a miss, to close it with that evidence. A row marked "possibly built already as <KEY>" is checked first. A task stuck for more than 7 days is a miss unless it is parked with a named owner: the fix is a decision (duplicate, the agent's own call, split, park), never "wait longer". Before you rule that it waits on a decision or was never picked, search for the thing itself: the code for the feature's own words and the closed issues for the same subject; a task can be built already under another key and other words. Waiting on a person nobody asked → a miss, with who asks whom, or `owner` when only the owner can decide. Workable and never picked → a miss to the builder. Truly blocked with the blocker written, its owner asked and a date → ok.
    - `COVER:work`: read every key listed. One that has not moved in 7 days is a finding of its own.
    - `REDO`, `QUEUE`, `BOARD`: who holds it now, why it has not moved, and which agent's job takes it and when. If none will, that is the miss.
+   - `STATE:<KEY>` (every ticket in a state where its code may be live, `audit.liveStates`): is it live on prod? Live -> prod check with evidence and set it done now. Not live -> ok only when what moves it there is named with a date.
+   - `TOKENS:<agent>`: sessions, no-ops and failures in the window. Mostly no-op, duplicate starts or the same key restarted is a miss fixed in the gate that started them, not in a prompt line.
    - `HOST:disk`: measure, name what grows, and send it to the `owner`: nobody else deletes on the owner's machine.
 4. Before a miss, run the one check that would show it false; before an ok, the one that would show a problem. Put it in the evidence as `falsify: <check> -> <result>`.
-5. A miss an agent owns: `hq redo add --to <agent> "<what is wrong, where, what fixed looks like>"` and write the `R-<n>` as the action. If no agent was ever given the job, the cause is in the engine or the config: the redo goes to the builder that owns it, with the file and line. One class of miss is one redo item that lists its keys.
-6. A miss only the owner can settle: action `owner`, the question in one line with your recommendation, listed first under `## Findings`.
+5. Fix every miss in this run, by you: a failing test first, the change in the engine, the config or the playbook, tests green, commit; the action is `fixed <sha>` (close checks the commit exists), `#<n>` for a pull request, a product task key for code only a product repo can hold, or `owner` with the question. A redo id is refused. One class of miss is one fix in the gate that let it through. A fix too big for the slot is cut to the part that stops the damage now; the rest goes under `## Findings` with its first step done.
+6. A miss only the owner can settle (money, contracts, product scope, access): action `owner`, the question in one line with your recommendation, listed first under `## Findings`.
 7. `hq audit close`. It lists every row with no verdict, a verdict with no evidence, or a miss nothing carries. Fix the sheet and run it again. A row you truly could not judge stays `?` and the run ends `partial`.
 8. `hq log --agent auditor ...` with the counts (rows, ok, miss, stale), the three worst misses with their actions, and what you could not check. `--result done` is refused while the audit is open.
 
 ## Output
-The verdict sheet, redo items, the findings for the owner in the run report.
+The verdict sheet, the commits that fixed the misses, the findings for the owner in the run report.
 
 ## Never
-- Never fix, build or edit what you audit: the fix goes to its owner.
+- Never hand a fix to another agent when you can make it now; never write product repo code (that is a task).
 - Never write a verdict you did not check, and never close a row to finish on time.
 - Never carry a fact over from a report: re-read the source today.
 - Never post to chat or write to the tracker; never merge.

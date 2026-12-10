@@ -22,7 +22,7 @@
     { "id": "triage", "kind": "builder", "roles": ["pm", "ta", "devops"], "hours": "8-20", "reviewedBy": "supervisor" },
     { "id": "developer", "kind": "builder", "every": 120, "hours": "8-20", "gate": "{hq} brief | grep -q '## Tasks'", "reviewedBy": "supervisor", "writable": ["workspace/**"] },
     { "id": "supervisor", "kind": "reviewer", "at": ["12:30", "20:30"], "model": "sonnet", "effort": "xhigh" },
-    { "id": "auditor", "kind": "reviewer", "describe": "audits every agent and the work nobody ran, from a census it cannot skip rows of", "every": 240, "hours": "13-21", "gate": "{hq} audit due", "model": "opus", "effort": "max", "enabled": false },
+    { "id": "auditor", "kind": "reviewer", "describe": "audits every agent and the work nobody ran every 3 hours, from a census it cannot skip rows of, and fixes each miss in the run", "every": 180, "hours": "9-22", "gate": "{hq} audit due", "model": "opus", "effort": "max", "enabled": false },
     { "id": "scout", "kind": "builder", "at": ["14:00"], "hours": "8-20", "reviewedBy": "supervisor", "enabled": false },
     { "id": "manager", "kind": "manager", "every": 240, "hours": "8-20", "effort": "max", "enabled": false },
     { "id": "code-reviewer", "kind": "builder", "stage": "review", "describe": "reviews PRs against the task's expectations, then tries to break them", "every": 60, "hours": "8-20", "gate": "gh pr list --search review-requested:@me --state open --json number --jq length | grep -qv '^0$'", "reviewedBy": "supervisor", "enabled": false },

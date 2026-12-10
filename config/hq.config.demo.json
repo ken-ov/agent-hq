@@ -11,7 +11,7 @@
     { "id": "triage", "kind": "builder", "describe": "PM / TA / DevOps assistant", "roles": ["pm", "ta", "devops"], "reviewedBy": "supervisor", "model": "haiku" },
     { "id": "developer", "kind": "builder", "describe": "senior developer", "every": 120, "reviewedBy": "supervisor", "model": "sonnet" },
     { "id": "supervisor", "kind": "reviewer", "describe": "QA / supervisor", "at": ["12:30", "20:30"], "model": "sonnet", "effort": "xhigh" },
-    { "id": "auditor", "kind": "reviewer", "describe": "audits every agent", "every": 240, "hours": "13-21", "gate": "{hq} audit due", "model": "opus", "effort": "max" },
+    { "id": "auditor", "kind": "reviewer", "describe": "audits every agent and the work nobody ran every 3 hours, from a census it cannot skip rows of, and fixes each miss in the run", "every": 180, "hours": "9-22", "gate": "{hq} audit due", "model": "opus", "effort": "max" },
     { "id": "scout", "kind": "builder", "stage": "find", "describe": "scout", "at": ["14:00"], "reviewedBy": "supervisor", "model": "haiku" },
     { "id": "manager", "kind": "manager", "describe": "engineering manager", "every": 240, "model": "sonnet", "effort": "max" },
     { "id": "code-reviewer", "kind": "builder", "stage": "review", "describe": "reviews PRs against the task, then tries to break them", "every": 60, "reviewedBy": "supervisor", "model": "sonnet" },

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { census, verdicts, open, start, close, stateOf, due, localDay } from '../src/core/audit.mjs';
+import { census, verdicts, open, start, close, stateOf, due, localDay, localSlot } from '../src/core/audit.mjs';
 import { twins, unseenTwins } from '../src/core/twins.mjs';
 import { loadConfig, validate } from '../src/core/config.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
@@ -53,7 +53,7 @@ test('the audit stays open for a row with no verdict, a ? line, thin evidence or
   const left = (l2, l3) => open(rows, verdicts(`- AGENT:triage | ok | read runs/triage/a.md, PR 12 is merged as it says | \n${l2}\n${l3}\n`)).map((x) => x.id).join();
   assert.equal(left('- WORK:K-1 | ? | | ', ''), 'WORK:K-1,HOST:disk');
   assert.equal(left('- WORK:K-1 | ok | fine | ', '- HOST:disk | miss | df shows 0.3 GB free, the floor is 10 | someone should look'), 'WORK:K-1,HOST:disk');
-  assert.equal(left('- WORK:K-1 | miss | never picked in 9 days, the file is a stub | R-4 to triage', '- HOST:disk | miss | df shows 0.3 GB free, the floor is 10 | owner: delete the old dumps?'), '');
+  assert.equal(left('- WORK:K-1 | miss | never picked in 9 days, the file is a stub | fixed 1a2b3c4 in the dispatcher gate', '- HOST:disk | miss | df shows 0.3 GB free, the floor is 10 | owner: delete the old dumps?'), '');
   assert.equal(left('- WORK:K-1 | stale | closed in the tracker this morning | ', '- HOST:disk | ok | df shows 40 GB free now, checked 15:00 | '), '');
 });
 
@@ -64,7 +64,7 @@ test('census, close and the log gate work end to end on a home: the audit is due
   upsert('issues', { source: 'demo', key: 'K-8', title: 'a duplicate', state: 'Duplicate', state_type: 'duplicate', assignee: 'u-owner' }, 'source, key');
   logRun({ agent: 'triage', result: 'done', summary: 's', body: 'b' });
   redoAdd('triage', 'answer the ask again');
-  const day = localDay();
+  const day = localSlot();
   const r = start(cfg, { findings: [{ kind: 'failing', text: 'x' }] });
   assert.ok(r.rows.some((x) => x.id === 'WORK:K-9') && !r.rows.some((x) => x.id === 'WORK:K-8'), JSON.stringify(r.rows.map((x) => x.id)));
   assert.ok(['AGENT:triage', 'AGENT:supervisor', 'COVER:work', 'BOARD:failing:1'].every((id) => r.rows.some((x) => x.id === id)));
@@ -121,4 +121,22 @@ test('a stuck issue that a started or done issue already covers by title is a ro
   assert.match(row({ 'Q-1': found }), /possibly built already as Q-2 \[Done\]/);
   assert.doesNotMatch(row({ 'Q-1': [] }), /possibly built/);
   assert.equal(row({ 'Q-1': found }, ''), '', 'twins are looked for when a task is stuck, not before');
+});
+
+test('every 3 hours: the slot of a time, a STATE row per maybe-live ticket, a TOKENS row per agent that ran, and a redo id or a missing commit does not close a miss', () => {
+  assert.match(localSlot(new Date(2026, 2, 4, 11, 30)), /^2026-03-04T09$/);
+  assert.match(localSlot(new Date(2026, 2, 4, 0, 5)), /^2026-03-04T00$/);
+  const rows = census({ nowMs: now, liveStates: ['Ready for Prod'], issues: [{ key: 'K-1', state: 'Ready for Prod', title: 'a' }, { key: 'K-2', state: 'Todo', title: 'b' }],
+    burn: [{ agent: 'triage', sessions: 4, noop: 3, failed: 0, since: '01:00Z' }, { agent: 'builder', sessions: 2, noop: 0, failed: 0, since: '01:00Z' }] });
+  assert.ok(rows.some((r) => r.id === 'STATE:K-1') && !rows.some((r) => r.id === 'STATE:K-2'));
+  assert.match(rows.find((r) => r.id === 'TOKENS:triage').facts, /MOSTLY NO-OP/);
+  assert.doesNotMatch(rows.find((r) => r.id === 'TOKENS:builder').facts, /MOSTLY/);
+  const one = [{ id: 'STATE:K-1' }];
+  const why = (action, o) => open(one, verdicts(`- STATE:K-1 | miss | deployed yesterday, still Ready for Prod | ${action}\n`), o).map((x) => x.why).join();
+  assert.match(why('R-12 to triage'), /redo item is not a fix/);
+  assert.equal(why('fixed 1a2b3c4'), '');
+  assert.equal(why('#120 merged'), '');
+  assert.equal(why('K-1 set done'), '');
+  assert.equal(why('owner: is this done?'), '');
+  assert.match(why('fixed 1a2b3c4', { shaOk: () => false }), /not in the workspace repo/);
 });
