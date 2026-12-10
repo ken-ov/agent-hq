@@ -94,11 +94,26 @@ export function dailyDue(cfg, s, lastDay, nowMs) {
   return lastDay !== day && local(cfg, nowMs).getUTCHours() >= (d.fromHour ?? 19);
 }
 
+/**
+ * Pure: may this stakeholder's channel get posts now? With `postHour` set, replies and the daily go out together once per local
+ * working day from that hour (one batch a day, mark `stakeholder-batch:<id>`); a stage reached later waits for the next batch.
+ * Unset = any time. (FN 2026-12-10: the stakeholder channel is posted to only at the end of the day, 6 PM.)
+ */
+export function batchOpen(cfg, s, lastBatchDay, nowMs) {
+  if (s.postHour == null) return true;
+  const workDays = cfg.teamActivity?.workDays ?? [1, 2, 3, 4, 5];
+  if (!workDays.includes(local(cfg, nowMs).getUTCDay())) return false;
+  return lastBatchDay !== localDay(cfg, nowMs) && local(cfg, nowMs).getUTCHours() >= s.postHour;
+}
+
 /** The posts owed now: [{ kind, s, keys?, stage?, thread?, day?, text, marks }]. Reads the store; writes nothing. */
 export function plan(cfg, nowMs = Date.now()) {
   const out = [];
   for (const s of stakeholders(cfg)) {
     const id = s.ids[sourceOf(s)];
+    const batch = `stakeholder-batch:${id}`;
+    if (!batchOpen(cfg, s, kv(batch), nowMs)) continue;
+    const before = out.length;
     const list = watchList(s);
     const owed = new Map();
     for (const i of list) {
@@ -117,6 +132,8 @@ export function plan(cfg, nowMs = Date.now()) {
       const text = dailyText(cfg, list, nowMs);
       if (text) out.push({ kind: 'daily', s, day: localDay(cfg, nowMs), text, marks: [`stakeholder-daily:${id}`] });
     }
+    // The batch is spent once anything went out today: what moves after it waits for the next one.
+    if (s.postHour != null) for (const m of out.slice(before)) m.marks.push(batch);
   }
   return out;
 }
@@ -129,7 +146,7 @@ export async function queue(cfg, adapters, nowMs = Date.now()) {
     try {
       await post(cfg, adapters, { channel: m.s.channel, thread: m.thread, text: m.text, key, source: sourceOf(m.s) });
     } catch (e) { if (e.code !== 'duplicate') throw e; }
-    for (const mark of m.marks) kv(mark, m.kind === 'daily' ? m.day : new Date(nowMs).toISOString());
+    for (const mark of m.marks) kv(mark, m.kind === 'daily' || mark.startsWith('stakeholder-batch:') ? localDay(cfg, nowMs) : new Date(nowMs).toISOString());
     n++;
   }
   return n;

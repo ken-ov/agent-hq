@@ -56,6 +56,15 @@ test('the daily post is due once per working day from fromHour, never after unti
   assert.match(text, /\*In progress\*\n• ABC-3 .* — no owner/);
 });
 
+test('with postHour the channel batch opens only from that hour on a working day, once a day', () => {
+  const s = { ...cfg.stakeholders[0], postHour: 18 };
+  assert.equal(S.batchOpen(cfg, s, null, Date.parse('2026-12-09T17:59:00Z')), false);
+  assert.equal(S.batchOpen(cfg, s, null, Date.parse('2026-12-09T18:00:00Z')), true);
+  assert.equal(S.batchOpen(cfg, s, '2026-12-09', Date.parse('2026-12-09T20:00:00Z')), false);
+  assert.equal(S.batchOpen(cfg, s, null, Date.parse('2026-12-12T18:00:00Z')), false); // Saturday
+  assert.equal(S.batchOpen(cfg, cfg.stakeholders[0], null, Date.parse('2026-12-09T05:00:00Z')), true);
+});
+
 test('a watched issue with no owner is an inbox item', () => {
   const its = S.items(cfg, Date.now());
   assert.deepEqual(its.map((i) => i.ref), ['stakeholder-owner:ABC-3']);
