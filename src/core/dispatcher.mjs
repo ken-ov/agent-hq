@@ -138,8 +138,12 @@ export function todoKeys(agent, d = new Date()) {
   const seen = Object.fromEntries(rows.map((r) => [taskJob(r.reason), r.at]));
   const held = new Set(claims().filter((c) => !c.owner.startsWith(`${agent.id}@`)).map((c) => c.key));
   const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k)); // past the stuck cap: first in line, to be decided
-  const keys = [...capped, ...tasks().filter((t) => t.stage === 'todo' && !t.stuck && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime).map((t) => t.key)];
-  return dueTodo(keys, seen, { now: d.getTime(), busy: live, free: opt.max - live.length, repeatMin: opt.repeatMin });
+  const todo = tasks().filter((t) => t.stage === 'todo' && !t.stuck && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime).map((t) => t.key);
+  // Capped keys take the free slots first, whatever their last session: dueTodo ranks by the oldest session, so one list let a todo
+  // task that never had a session beat the UNSTICK run of a task that had one (seen live: 28 days past the cap, two slots lost).
+  const free = opt.max - live.length;
+  const first = dueTodo(capped, seen, { now: d.getTime(), busy: live, free, repeatMin: opt.repeatMin });
+  return [...first, ...dueTodo(todo.filter((k) => !capped.includes(k)), seen, { now: d.getTime(), busy: [...live, ...first], free: free - first.length, repeatMin: opt.repeatMin })];
 }
 
 /** The no-model gate for cadence runs: a shell command, exit 0 = there is work. "{hq}" = this install's CLI. */

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { loadConfig, HOME } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
 import { createDispatcher, reasonFor, inHours, composePrompt, dueTodo, taskJob, todoKeys, overStuck } from '../src/core/dispatcher.mjs';
-import { get, all, kv } from '../src/core/store.mjs';
+import { get, all, kv, run } from '../src/core/store.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
 import { claim, claims } from '../src/core/board.mjs';
 
@@ -338,4 +338,9 @@ test('no task stays stuck past 7 days: it goes first into the task sessions as a
   assert.doesNotMatch(composePrompt(cfg, agent, 'todo UC-3'), /Stuck, and possibly built already|UNSTICK: UC-3/, 'twins are looked for when a task is stuck, not before');
   kv('stuck-since', JSON.stringify({ 'UC-1': day(-9).toISOString() }));
   assert.match(composePrompt(cfg, agent, 'todo UC-1'), /UNSTICK: UC-1 has been stuck 9 days; the cap is 7\. This run ends with it DECIDED, by you; the owner is not asked/);
+  // A capped task that already had a session (5 h ago, past the 4 h repeat wait) still goes before a todo task that never had one.
+  const later = new Date(Date.now() + 2 * 864e5); const fiveHoursBefore = new Date(later.getTime() - 5 * 36e5).toISOString();
+  run("INSERT INTO jobs (agent, reason, status, created, started, ended) VALUES ('capper', 'todo UC-1', 'done', ?, ?, ?)", fiveHoursBefore, fiveHoursBefore, fiveHoursBefore);
+  assert.deepEqual(todoKeys(agent, later), ['UC-1'], 'a todo task with no session does not jump the UNSTICK run');
+  assert.deepEqual(todoKeys({ ...agent, taskSessions: { max: 2 } }, later), ['UC-1', 'UC-3']);
 });
