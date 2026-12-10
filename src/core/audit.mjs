@@ -111,7 +111,15 @@ const shaOk = (sha) => { try { execFileSync('git', ['-C', ws(), 'cat-file', '-e'
 const stateFile = (day) => ws('state', 'audit', `${day}.json`);
 const sheetFile = (day) => ws('audits', `${day}.md`);
 /** The stored audit of a day: { day, at, rows, closed }, or no rows when none was started. */
-export function stateOf(day = localSlot()) {
+/**
+ * The audit a run opened: the slot of `d`, or the previous slot when `d`'s slot has no census yet. A run that starts 30 min before
+ * a slot boundary and works past it still closes its own audit (FN audit 2026-12-10T09: close looked for a census that never existed).
+ */
+export function auditSlot(d = new Date()) {
+  const now = localSlot(d); const prev = localSlot(new Date(d.getTime() - SLOT_HOURS * 36e5));
+  return stateOf(now).rows.length || !stateOf(prev).rows.length ? now : prev;
+}
+export function stateOf(day = auditSlot()) {
   try { return existsSync(stateFile(day)) ? JSON.parse(readFileSync(stateFile(day), 'utf8')) : { rows: [], closed: null }; } catch { return { rows: [], closed: null }; }
 }
 /** The no-model gate: an audit is due once per 3-hour slot on a working day, until it is closed, and only when an agent ran since the last one. */
@@ -152,7 +160,7 @@ export function start(cfg, { findings = [], d = new Date() } = {}) {
 
 /** Close today's audit: { closed, left, counts }. It closes only when every row has a verdict that stands. */
 export function close(d = new Date()) {
-  const day = localSlot(d); const st = stateOf(day);
+  const day = auditSlot(d); const st = stateOf(day);
   if (!st.rows.length) return { closed: false, left: [{ id: '-', why: `no census for ${day}: run \`hq audit census\` first` }] };
   const v = verdicts(existsSync(sheetFile(day)) ? readFileSync(sheetFile(day), 'utf8') : '');
   const left = open(st.rows, v, { shaOk });

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { census, verdicts, open, start, close, stateOf, due, localDay, localSlot } from '../src/core/audit.mjs';
+import { census, verdicts, open, start, close, stateOf, due, localDay, localSlot, auditSlot } from '../src/core/audit.mjs';
 import { twins, unseenTwins } from '../src/core/twins.mjs';
 import { loadConfig, validate } from '../src/core/config.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
@@ -84,6 +84,21 @@ test('census, close and the log gate work end to end on a home: the audit is due
   assert.ok(stateOf(day).closed);
   if (new Date().getDay() >= 1 && new Date().getDay() <= 5) assert.equal(due(), false);
   assert.equal(due(new Date('2026-03-07T10:00:00')), false); // a Saturday
+});
+
+test('close and status follow the audit a run opened when the 3-hour slot rolls over mid-run', () => {
+  // A run that starts 30 min before a slot boundary and works past it must still close its own audit, and `hq log` must see it closed.
+  const before = new Date(); before.setHours(11, 35, 0, 0); const after = new Date(before); after.setHours(12, 40, 0, 0);
+  const cfg = loadConfig();
+  const opened = localSlot(before);
+  const r = start(cfg, { d: before });
+  assert.equal(r.day, opened);
+  const sheet = join(HOME, 'workspace/audits', `${opened}.md`);
+  writeFileSync(sheet, readFileSync(sheet, 'utf8').replace(/^- (\S+) \| \? \| \| $/gm, '- $1 | ok | read the source today and it is where it should be | '));
+  assert.equal(auditSlot(after), opened);
+  const c = close(after);
+  assert.equal(c.closed, true, JSON.stringify(c.left));
+  assert.ok(stateOf(opened).closed);
 });
 
 test('every agent in the example and the demo config is valid and has its procedure', () => {
