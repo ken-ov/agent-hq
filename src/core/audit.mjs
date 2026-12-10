@@ -94,9 +94,12 @@ const ACTION = /\bfixed\s+[0-9a-f]{7,40}\b|(^|\s)#\d+\b|\b(?!R-)[A-Z][A-Z0-9]*-\
 // The leak: a miss is also the agent whose job it was and that let it through. Fixing only the symptom leaves that agent to let the
 // next one through. Every miss names that agent and the change to it: `leak: <agent> fixed <sha>` or `leak: <agent> #<n>`, or
 // `leak: owner <why>` when only an owner-held fence can close it.
-const LEAK = /\bleak:\s*([a-z][a-z0-9-]*)\s+(fixed\s+([0-9a-f]{7,40})|#\d+)\b|\bleak:\s*owner\b/;
+const LEAK = /\bleak:\s*([a-z][a-z0-9-]*)\s+(fixed\s+([0-9a-f]{7,40})|#(\d+))\b|\bleak:\s*owner\b/;
+// The leak fix is CODE in the agent: a gate, a script, the dispatcher, a hook. A playbook line is what the agent already ignored, and a
+// test alone changes no behaviour.
+export const isAgentCode = (path = '') => /^(bin|src|scripts)\/.+\.(mjs|cjs|js|sh)$/.test(path) || /^config\/.+\.json$/.test(path);
 /** Pure: the rows that keep the audit open, [{ id, why }]: no verdict, a verdict with no evidence, a miss nothing carries. */
-export function open(rows = [], v = {}, { shaOk = () => true } = {}) {
+export function open(rows = [], v = {}, { shaOk = () => true, filesOf = () => null } = {}) {
   const out = [];
   for (const r of rows) {
     const x = v[r.id];
@@ -106,6 +109,8 @@ export function open(rows = [], v = {}, { shaOk = () => true } = {}) {
     else if (x.verdict === 'miss' && SHA.test(x.action) && !shaOk(SHA.exec(x.action)[1])) out.push({ id: r.id, why: `commit ${SHA.exec(x.action)[1]} is not in the workspace repo: commit the fix first` });
     else if (x.verdict === 'miss' && !LEAK.test(x.action)) out.push({ id: r.id, why: 'a miss with no leak fix: which agent was given this job and let it through? Fix that agent (its gate, playbook or code) and write `leak: <agent> fixed <sha>` or `leak: <agent> #<n>` (`leak: owner <why>` only for an owner-held fence)' });
     else if (x.verdict === 'miss' && LEAK.exec(x.action)?.[3] && !shaOk(LEAK.exec(x.action)[3])) out.push({ id: r.id, why: `leak commit ${LEAK.exec(x.action)[3]} is not in the workspace repo: commit the agent fix first` });
+    else if (x.verdict === 'miss' && (() => { const m = LEAK.exec(x.action); if (!m?.[3]) return false; const files = filesOf({ sha: m[3] }); return Array.isArray(files) && !files.some(isAgentCode); })())
+      out.push({ id: r.id, why: 'the leak fix changes no agent code (only playbooks, task files or tests): change the gate, script or dispatcher that let it through' });
   }
   return out;
 }
@@ -113,6 +118,7 @@ export function open(rows = [], v = {}, { shaOk = () => true } = {}) {
 export const localDay = (d = new Date()) => d.toLocaleDateString('sv');
 /** The audit slot of a local time: "YYYY-MM-DDTHH", HH = 00, 03, … 21. */
 export const localSlot = (d = new Date()) => `${localDay(d)}T${String(Math.floor(d.getHours() / SLOT_HOURS) * SLOT_HOURS).padStart(2, '0')}`;
+const filesOf = ({ sha }) => { try { return execFileSync('git', ['-C', ws(), 'show', '--name-only', '--format=', sha], { encoding: 'utf8' }).split('\n').filter(Boolean); } catch { return null; } };
 const shaOk = (sha) => { try { execFileSync('git', ['-C', ws(), 'cat-file', '-e', `${sha}^{commit}`], { stdio: 'ignore' }); return true; } catch { return false; } };
 const stateFile = (day) => ws('state', 'audit', `${day}.json`);
 const sheetFile = (day) => ws('audits', `${day}.md`);
@@ -169,7 +175,7 @@ export function close(d = new Date()) {
   const day = auditSlot(d); const st = stateOf(day);
   if (!st.rows.length) return { closed: false, left: [{ id: '-', why: `no census for ${day}: run \`hq audit census\` first` }] };
   const v = verdicts(existsSync(sheetFile(day)) ? readFileSync(sheetFile(day), 'utf8') : '');
-  const left = open(st.rows, v, { shaOk });
+  const left = open(st.rows, v, { shaOk, filesOf });
   if (left.length) return { closed: false, left, rows: st.rows.length };
   const n = (x) => st.rows.filter((r) => v[r.id].verdict === x).length;
   const counts = { rows: st.rows.length, ok: n('ok'), miss: n('miss'), stale: n('stale') };

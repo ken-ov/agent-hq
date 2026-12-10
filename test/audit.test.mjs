@@ -156,3 +156,13 @@ test('every 3 hours: the slot of a time, a STATE row per maybe-live ticket, a TO
   assert.equal(why('owner: is this done? leak: owner fence'), '');
   assert.match(why('fixed 1a2b3c4', { shaOk: () => false }), /not in the workspace repo/);
 });
+
+test('the leak fix must change agent code: a commit touching only playbooks or tests is refused, unreadable files are not', () => {
+  const one = [{ id: 'STATE:K-1' }];
+  const files = { a1b2c3d: ['playbook/agents/builder.md', 'test/x.test.mjs'], b1b2c3d: ['src/core/dispatcher.mjs'] };
+  const why = (action) => open(one, verdicts(`- STATE:K-1 | miss | deployed yesterday, still Ready for Prod | ${action}\n`), { filesOf: ({ sha }) => files[sha] ?? null }).map((x) => x.why).join();
+  assert.match(why('K-1 done; leak: builder fixed a1b2c3d'), /changes no agent code/);
+  assert.equal(why('K-1 done; leak: dispatcher fixed b1b2c3d'), '');
+  assert.equal(why('K-1 done; leak: builder fixed c1c2c3d'), '');
+  assert.ok(isAgentCode('src/core/gates.mjs') && !isAgentCode('playbook/agents/auditor.md') && !isAgentCode('test/audit.test.mjs'));
+});
