@@ -54,14 +54,15 @@ test('STOP blocks every send', async () => {
   rmSync(ws('STOP'));
 });
 
-test('while slack-review-required is set, an agent thread reply or reminder is refused and the owner still posts', async () => {
+test('while slack-review-required is set, an agent thread reply is refused, its reminder queues for the owner, and the owner still posts', async () => {
   const flag = ws('state', 'slack-review-required');
   writeFileSync(flag, '');
   const before = sent.length;
   process.env.HQ_AGENT = 'assistant';
   try {
     await assert.rejects(post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'done' }), (e) => e.code === 'review');
-    await assert.rejects(post(cfg, [chat], { channel: '#team', key: 'remind:T-1', text: 'ping' }), (e) => e.code === 'review');
+    const rq = await post(cfg, [chat], { channel: '#team', key: 'remind:T-1', text: 'ping' });
+    assert.equal(rq.queued, true, 'a held top-level reminder waits in the outbox for the owner');
     cfg.reply.alertChannels = ['#team'];
     const a = await post(cfg, [chat], { channel: '#team', thread: 'alert1', text: 'No task: recovered.' });
     assert.equal(a.sent, true, 'an alert verdict is not held');

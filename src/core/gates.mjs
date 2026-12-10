@@ -3,8 +3,8 @@
 //   - reply: confidence below reply.minConfidence, or a channel outside reply.allowedChannels -> kept as a draft for the owner
 //   - post: the channel must be in reply.allowedChannels; a --key already sent today is refused (no duplicate reminders)
 //   - every tag in the text must be a known person (config team or owner)
-//   - workspace/state/slack-review-required exists -> an agent's thread reply or keyed reminder is refused (a thread reply in
-//     reply.alertChannels excepted); the owner's own posts go through
+//   - workspace/state/slack-review-required exists -> an agent's thread reply is refused (one in reply.alertChannels excepted)
+//     and its top-level keyed reminder waits in the outbox for the owner's send; the owner's own posts go through
 //   - with reply.reviewDigest set, a review:<KEY> post is queued (review_batch) and goes out as ONE list at most every
 //     reviewDigest.everyMin inside reviewDigest.hours / workDays (sendReviewDigest, run by the dispatcher); never one post per PR
 //   - a release-schedule post (key release:… or a train) is queued in the outbox, never sent: only the owner's `hq outbox send <id>`
@@ -83,11 +83,14 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
     if (why) throw new GateError(why, 'release-only');
   }
   // Release schedule and approval channels: the post waits in the outbox for the owner's send.
-  const forOwner = release || (cfg.reply.approvalChannels ?? []).includes(channel);
   const needsReview = Boolean(thread) || /^(?:remind|reminder|cutoff|doneaudit|deploy):/.test(key ?? '');
   // An alert verdict in an alert channel answers a bot post, not a teammate: the review hold never covers it (FN 2026-12-09).
   const alertReply = Boolean(thread) && (cfg.reply.alertChannels ?? []).includes(channel);
-  if (process.env.HQ_AGENT && needsReview && !forOwner && !alertReply && existsSync(ws('state', 'slack-review-required'))) {
+  const held = Boolean(process.env.HQ_AGENT) && needsReview && !alertReply && existsSync(ws('state', 'slack-review-required'));
+  // A held top-level reminder (due date, status update) waits in the outbox for the owner's send instead of being refused:
+  // refused, the team got no reminder for a week (FN 2026-12-10). A held thread reply is still refused.
+  const forOwner = release || (cfg.reply.approvalChannels ?? []).includes(channel) || (held && !thread);
+  if (held && !forOwner) {
     throw new GateError('automatic replies, reminders and release posts are draft-only pending review', 'review');
   }
   const chat = capable(adapters, 'post', source);
