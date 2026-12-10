@@ -168,3 +168,19 @@ test('two posts with one key at the same moment: one is sent, the other is refus
   await assert.rejects(post(cfg, [down], { channel: '#team', text: 'retro at 4', key: 'remind:retro' }), /chat is down/);
   assert.equal((await post(cfg, [slow], { channel: '#team', text: 'retro at 4', key: 'remind:retro' })).sent, true);
 });
+
+test('an agent ticket nudge (remind:<TICKET> or doneaudit:) goes out at most once every 2 days; the owner and other keys are not held', async () => {
+  const { run: sql } = await import('../src/core/store.mjs');
+  sql("UPDATE outbox SET status = 'discarded' WHERE status = 'pending'");
+  const out = [];
+  const c = { id: 'demo', post: async (m) => { out.push(m); return { id: `n-${out.length}` }; } };
+  process.env.HQ_AGENT = 'issue-hunter';
+  try {
+    assert.equal((await post(cfg, [c], { channel: '#team', key: 'remind:T-77', text: 'T-77 is stuck' })).sent, true);
+    await assert.rejects(post(cfg, [c], { channel: '#team', key: 'doneaudit:T-78', text: 'T-78 has no note' }), (e) => e.code === 'throttled' && /every 2 days/.test(e.message));
+    assert.equal((await post(cfg, [c], { channel: '#team', key: 'announce:T-79', text: 'new task T-79' })).sent, true, 'a task announcement is not a nudge');
+    sql("UPDATE sent SET at = ? WHERE key LIKE '%remind:T-77'", new Date(Date.now() - 2 * 86400000 - 1000).toISOString());
+    assert.equal((await post(cfg, [c], { channel: '#team', key: 'doneaudit:T-78', text: 'T-78 has no note' })).sent, true, 'two days later it goes out');
+  } finally { delete process.env.HQ_AGENT; }
+  assert.equal((await post(cfg, [c], { channel: '#team', key: 'remind:T-80', text: 'owner nudge' })).sent, true, 'the owner is never held');
+});

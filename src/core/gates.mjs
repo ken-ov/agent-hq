@@ -13,6 +13,8 @@
 //     a thread reply, another key or another day is refused (FN 2026-12-09). The owner's send skips the day, not the rest.
 //   - every post to a channel in reply.approvalChannels (a stakeholder's channel) waits in the outbox the same way: the owner sends
 //     it from the board (FN 2026-12-09); a stakeholder (cfg.stakeholders) may be tagged there
+//   - an agent's top-level ticket nudge (key remind:<TICKET> or doneaudit:…) goes out at most once per reply.remindEveryDays
+//     (default 2), stuck reminder and Done audit sharing it, and never while one waits in the outbox (FN 2026-12-10)
 import { all, get, run, upsert } from './store.mjs';
 import { randomBytes } from 'node:crypto';
 import { item, setStatus } from './inbox.mjs';
@@ -73,6 +75,15 @@ export function releaseRefusal({ train, thread, key, today, approved = false }) 
   return null;
 }
 
+const TICKET_NUDGE = /^(?:remind:[A-Z][A-Z0-9]*-\d+|doneaudit:)/;
+/** Why a ticket nudge may not go out now (null = it may): the last one was sent under `days` days ago, or one waits in the outbox. */
+export function nudgeBlocked(days, now = new Date()) {
+  const last = all('SELECT key, at FROM sent').filter((r) => TICKET_NUDGE.test(r.key.replace(/^\d{4}-\d{2}-\d{2}:/, ''))).map((r) => r.at).sort().pop();
+  if (last && now - new Date(last) < days * 86400000) return `the last one went out ${last.slice(0, 10)}; the next is due ${new Date(Date.parse(last) + days * 86400000).toISOString().slice(0, 10)} (every ${days} days)`;
+  const waiting = all("SELECT id, key FROM outbox WHERE status = 'pending'").find((r) => TICKET_NUDGE.test(r.key ?? ''));
+  return waiting ? `reminder ${waiting.id} still waits in the outbox for the owner's send` : null;
+}
+
 /** Post a new message to an allowed channel. `key` makes it once per day (reminders). */
 export async function post(cfg, adapters, { channel, thread, text, key, source, train, dryRun = false, approved = false, digest = false }) {
   if (stopped()) throw new GateError('workspace/STOP exists: nothing is sent', 'stopped');
@@ -92,6 +103,12 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
   const forOwner = release || (cfg.reply.approvalChannels ?? []).includes(channel) || (held && !thread);
   if (held && !forOwner) {
     throw new GateError('automatic replies, reminders and release posts are draft-only pending review', 'review');
+  }
+  // One nudge to update tickets per reply.remindEveryDays (default 2), stuck-ticket reminder and Done audit together, and none
+  // while one waits in the outbox (FN 2026-12-10: a Done audit went out hours after a stuck reminder was queued). Agents only.
+  if (process.env.HQ_AGENT && !thread && !approved && TICKET_NUDGE.test(key ?? '')) {
+    const why = nudgeBlocked(cfg.reply.remindEveryDays ?? 2);
+    if (why) throw new GateError(`team reminder skipped: ${why}`, 'throttled');
   }
   const chat = capable(adapters, 'post', source);
   if (!chat) throw new GateError('no enabled adapter can post');
