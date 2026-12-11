@@ -87,6 +87,7 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
     "minConfidence": 0.85,                 // below: hq reply keeps a draft for the owner
     "allowedChannels": ["#team"],          // the only channels hq reply / hq post may write to
     "alertChannels": [],                    // alert channels: an agent's thread verdict there is never held by slack-review-required
+    "directChannels": [],                   // the team's own channels: an agent's post there is never held by slack-review-required and goes out at once
     "reviewDigest": { "everyMin": 180, "hours": "8-18", "workDays": [1,2,3,4,5], "channel": "#team", "issueUrl": "https://linear.app/<workspace>/issue/" } // optional: review:<KEY> posts queue and go out as ONE list, at most every everyMin; one line per ping, links hidden in their labels (issueUrl links the key)
   },
   "guard": {

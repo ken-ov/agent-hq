@@ -76,10 +76,14 @@ test('while slack-review-required is set, an agent thread reply and its reminder
     const a = await post(cfg, [chat], { channel: '#team', thread: 'alert1', text: 'No task: recovered.' });
     assert.equal(a.sent, true, 'an alert verdict is not held');
     delete cfg.reply.alertChannels;
+    cfg.reply.directChannels = ['#team'];
+    const d = await post(cfg, [chat], { channel: '#team', thread: 'q2', text: 'on RC now' });
+    assert.equal(d.sent, true, 'a reply in a reply.directChannels channel goes out at once, not held (FN 2026-12-11)');
+    delete cfg.reply.directChannels;
     delete process.env.HQ_AGENT;
     const r = await post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'owner reply' });
     assert.equal(r.sent, true);
-    assert.equal(sent.length, before + 2);
+    assert.equal(sent.length, before + 3, 'alert verdict, direct-channel reply, owner reply');
   } finally {
     delete process.env.HQ_AGENT;
     rmSync(flag, { force: true });

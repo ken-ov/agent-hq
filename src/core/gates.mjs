@@ -98,7 +98,10 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
   const needsReview = Boolean(thread) || /^(?:remind|reminder|cutoff|doneaudit|deploy):/.test(key ?? '');
   // An alert verdict in an alert channel answers a bot post, not a teammate: the review hold never covers it (FN 2026-12-09).
   const alertReply = Boolean(thread) && (cfg.reply.alertChannels ?? []).includes(channel);
-  const held = Boolean(process.env.HQ_AGENT) && needsReview && !alertReply && existsSync(ws('state', 'slack-review-required'));
+  // A channel in reply.directChannels is never held: its posts go out at once, no owner send (FN 2026-12-11, the team's own channels).
+  // Release posts and reply.approvalChannels still wait in the outbox.
+  const direct = (cfg.reply.directChannels ?? []).includes(channel);
+  const held = Boolean(process.env.HQ_AGENT) && needsReview && !alertReply && !direct && existsSync(ws('state', 'slack-review-required'));
   // A held top-level reminder (due date, status update) waits in the outbox for the owner's send instead of being refused:
   // refused, the team got no reminder for a week (FN 2026-12-10). A held thread reply that answers someone (no reminder key)
   // waits there too: refused, an agent's answer to a teammate's ask sat as a draft, the item was closed, and the thread got
