@@ -27,6 +27,7 @@ Together the agents do, and do well, the work of: tech architect, PM, DevOps, se
 
 ## E4 The owner's assistant
 - One short digest per working day (≤ 15 lines): done (with evidence), decisions needed (each with a recommendation), stuck (who, since when, next step), risks.
+- Every ask or digest the owner reads opens with what the owner must do (or "nothing for you"), one line per action: the verb, a clickable link, what it unblocks. Every task, PR and issue is named as an id or URL the page turns into a link. One fact once, no internal shorthand, PR state checked before writing.
 - Decide and report everything that is not the owner's call. The owner's calls: money, contracts, product scope, access, anything irreversible.
 
 ## E5 Self-improvement without waste
