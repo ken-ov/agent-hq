@@ -12,6 +12,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prodWriteRefusal } from './prod-write.mjs';
 import { releaseMergeRefusal } from './release-pr.mjs';
+import { doneMoveKey, doneRefusal } from './done-gate.mjs';
 
 export const DEFAULT_PROTECTED = ['hq.config.json', '.env', '.env.*', 'src/**', 'bin/**', 'playbook/expectations.md', 'playbook/roles.md', 'playbook/rules/**', 'playbook/judge.md'];
 
@@ -66,6 +67,13 @@ export function decide(cfg, agentId, tool, input = {}, home = process.cwd(), opt
     const body = String(input.body ?? '');
     if (COMMENT_TOOL.test(tool) && !QA_HANDOFF.test(body.trim())) return { allow: false, reason: `refused: ${agent.id} never comments on a task; put it in the report (only a "Live on prod in <release> … Ready for QA" handoff is allowed)` };
     if (tool === 'Bash' && /\bcomment(?:Create|Update)\b/.test(String(input.command ?? '')) && !/Live on prod in \S+[^\n]*Ready for QA\b/.test(String(input.command ?? ''))) return { allow: false, reason: `refused: ${agent.id} never comments on a task; put it in the report` };
+  }
+
+  // Done = live on prod (playbook/rules/workflow.md): a tracker move to Done waits until the ticket's code is on prod (done-gate.mjs).
+  if (cfg.doneGate) {
+    const key = doneMoveKey(cfg.doneGate, tool, input);
+    if (key === '') return { allow: false, reason: 'refused: a move to Done must name the ticket key so the Done gate can check its code is on prod' };
+    if (key) { const why = (opts.doneCheck ?? ((k) => doneRefusal(cfg.doneGate, k)))(key); if (why) return { allow: false, reason: `refused: ${why}` }; }
   }
 
   if (tool === 'Bash') {

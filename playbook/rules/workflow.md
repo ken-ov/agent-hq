@@ -14,6 +14,8 @@ never ahead of evidence, and write the evidence (merge sha, deployed version, ch
   ticket's own checklist says: a staging-only checklist, ticked on staging, gives Verified in staging, never Done.
 - Done on staging alone only for a ticket with nothing to ship: a data or config fix in staging, an investigation, a doc. Say which.
 - Merged-untested, CI-green or "should work" stays Code Review.
+- GATE (`doneGate` in hq.config.json, `src/core/done-gate.mjs`): a move to Done is refused while a merged staging PR of the ticket has no
+  prod-branch twin or merge; a change meant for staging alone closes once the task file has `rc-only: <why>`.
 
 ## Moving states
 - A failed check never moves forward: staging fail → In Progress with what failed; prod fail rolled back → Verified in staging.

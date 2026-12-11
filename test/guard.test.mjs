@@ -83,3 +83,28 @@ test('a release agent never comments on a task on its own; only the QA handoff p
   assert.equal(t('train', 'Bash', { command: 'git status' }), true);
   assert.equal(t('dev', 'mcp__linear-api__linear_createComment', { body: 'Fixed in https://github.com/o/r/pull/1' }), true);
 });
+
+test('done gate: a Done move waits while a merged staging PR has no twin or prod merge; twin, carried, rc-only reason pass', async () => {
+  const G = await import('../src/core/done-gate.mjs');
+  const pb = { api: 'master', web: 'main' };
+  const r = (o) => ({ repo: 'api', number: 1, state: 'merged', base: 'rc', merge: 'a'.repeat(40), title: 'fix: x (K-1)', ...o });
+  assert.equal(G.rcOnly([r()], pb).length, 1);
+  assert.equal(G.rcOnly([r(), r({ number: 2, base: 'master' })], pb).length, 0);
+  assert.equal(G.rcOnly([r()], pb, () => true).length, 0);
+  assert.equal(G.rcOnly([r({ state: 'open' }), r({ repo: 'docs' }), r({ title: 'chore(main): release 1.2.0' })], pb).length, 0);
+  assert.equal(G.rcOnlyReason('status: x\nrc-only: staging alert switch only\n'), 'staging alert switch only');
+  assert.equal(G.rcOnlyReason('rc-only: yes\n'), null);
+  const gate = { stateIds: ['done-id'], prodBranches: pb };
+  const prs = () => [r()];
+  assert.match(G.doneRefusal(gate, 'K-1', { prs, carried: () => false, task: () => '' }), /NOT on prod: api#1/);
+  assert.equal(G.doneRefusal(gate, 'K-1', { prs, carried: () => false, task: () => 'rc-only: staging alert switch only\n' }), null);
+  assert.match(G.doneRefusal(gate, 'K-1', { prs: () => { throw new Error('gh down'); }, task: () => '' }), /could not tell/);
+  assert.equal(G.doneMoveKey(gate, 'mcp__linear__update_issue', { id: 'K-1', stateId: 'done-id' }), 'K-1');
+  assert.equal(G.doneMoveKey(gate, 'mcp__linear__update_issue', { id: 'K-1', stateId: 'other' }), null);
+  assert.equal(G.doneMoveKey(gate, 'Bash', { command: `node -e "gql('mutation{ issueUpdate(id:\\"K-1\\", input:{stateId:\\"done-id\\"}){success} }')"` }), 'K-1');
+  const c = { ...cfg, doneGate: gate };
+  assert.equal(decide(c, 'dev', 'mcp__linear__update_issue', { id: 'K-1', stateId: 'done-id' }, HOME, { doneCheck: () => 'K-1 is NOT on prod' }).allow, false);
+  assert.equal(decide(c, 'dev', 'mcp__linear__update_issue', { id: 'K-1', stateId: 'done-id' }, HOME, { doneCheck: () => null }).allow, true);
+  assert.equal(decide(c, 'dev', 'mcp__linear__update_issue', { id: 'x', stateId: 'done-id' }, HOME).allow, false);
+  assert.equal(decide(cfg, 'dev', 'mcp__linear__update_issue', { id: 'K-1', stateId: 'done-id' }, HOME).allow, true);
+});

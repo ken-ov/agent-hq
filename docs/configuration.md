@@ -121,3 +121,10 @@ The prompt holds everything a session would otherwise read with its first tool c
 Every finished model session (not idle gate checks) gets one verdict from a separate, tool-less model call: `moved | partial | noop | harm`, `worth` true/false, a cause, and one fix. Input = a dossier: why it started, minutes, tokens, the agent's own run report (a claim) and the runner's trace (state-changing commands, edited files, last words). Every quote the verdict cites must be in the dossier, else the verdict is kept as ungrounded and not counted. A call that fails for an outside reason (usage limit, network) is retried on the next pass.
 
 `hq judge --dry` prints the next dossier without calling a model. `hq effect` prints the numbers; the board's Effectiveness tab shows them. The Claude Code runner supports the judge out of the box; the command runner needs `askCommand`.
+
+## doneGate (optional)
+
+`"doneGate": { "owner": "<github org>", "stateIds": ["<tracker Done state id>"], "prodBranches": { "<repo>": "main" } }` turns on the
+Done gate (`src/core/done-gate.mjs`): a tracker move to Done (MCP `update_issue` or a shell `issueUpdate` mutation) is refused while a
+merged PR of the ticket sits on a non-prod branch of a listed repo with no prod-branch twin or merge carrying it. A change meant for
+staging alone closes once `workspace/tasks/<KEY>.md` has `rc-only: <why>`. Off when absent.
