@@ -1,6 +1,8 @@
 // Claude Code, headless (`claude -p`). The prompt goes on stdin. HQ_AGENT in the env tells the guard hook
 // (src/core/guard.mjs run as a hook, passed with --settings) which agent this session is, so every tool call is checked against that agent's fences.
 // Options (hq.config.json "runner"): model, args (extra CLI flags, e.g. ["--permission-mode", "acceptEdits"]), bin.
+// An agent with "browser": true starts with --chrome (Claude in Chrome in the owner's signed-in Chrome, works headless), so a
+// browser step (e-signing, a UI check on a test or live site) is the agent's own and never parked on the owner.
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -21,7 +23,7 @@ export default defineRunner({
     return {
       // stream-json: every tool call and the token use arrive as lines, so the trace sees the whole session, not a 64 KB tail.
       start({ agent, prompt, env, cwd, onLine }) {
-        const args = ['-p', '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), '--settings', GUARD_SETTINGS,
+        const args = ['-p', '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), ...(agent.browser ? ['--chrome'] : []), '--settings', GUARD_SETTINGS,
           '--output-format', 'stream-json', '--verbose', ...(options.args ?? ['--permission-mode', 'acceptEdits'])];
         const trace = claudeStreamTrace();
         const s = spawnWithPrompt(options.bin ?? 'claude', args, { prompt, env, cwd, onLine: (l) => { trace.line(l); onLine?.(l); } });

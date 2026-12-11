@@ -20,7 +20,7 @@
   "dispatcher": { "tickSeconds": 30, "syncEveryMin": 5 },
   "agents": [
     { "id": "triage", "kind": "builder", "roles": ["pm", "ta", "devops"], "hours": "8-20", "reviewedBy": "supervisor" },
-    { "id": "developer", "kind": "builder", "every": 120, "hours": "8-20", "gate": "{hq} brief | grep -q '## Tasks'", "reviewedBy": "supervisor", "writable": ["workspace/**"] },
+    { "id": "developer", "kind": "builder", "every": 120, "hours": "8-20", "gate": "{hq} brief | grep -q '## Tasks'", "reviewedBy": "supervisor", "browser": true, "writable": ["workspace/**"] },
     { "id": "supervisor", "kind": "reviewer", "at": ["12:30", "20:30"], "model": "sonnet", "effort": "xhigh" },
     { "id": "auditor", "kind": "reviewer", "describe": "audits every agent and the work nobody ran every 3 hours, from a census it cannot skip rows of, and fixes each miss in the run", "every": 180, "hours": "9-22", "gate": "{hq} audit due", "model": "opus", "effort": "max", "enabled": false },
     { "id": "scout", "kind": "builder", "at": ["14:00"], "hours": "8-20", "reviewedBy": "supervisor", "enabled": false },

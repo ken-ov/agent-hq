@@ -86,3 +86,13 @@ test('claude-code runner: an agent with effort (the overseers) passes --effort; 
   assert.match(await argsOf({ id: 'supervisor', model: 'sonnet', effort: 'xhigh' }), /--model sonnet --effort xhigh /);
   assert.doesNotMatch(await argsOf({ id: 'developer', model: 'sonnet' }), /--effort/);
 });
+
+test('claude-code runner: an agent with browser: true starts with --chrome; one without does not', async () => {
+  const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
+  const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
+  const bin = join(mkdtempSync(join(tmpdir(), 'hq-fake-claude-')), 'claude');
+  writeFileSync(bin, '#!/bin/sh\necho "ARGS $*"\n'); chmodSync(bin, 0o755);
+  const argsOf = async (agent) => { const lines = []; const s = RUNNERS['claude-code'].create({ bin }).start({ agent, prompt: 'x', env: {}, cwd: tmpdir(), onLine: (l) => lines.push(l) }); await s.done; return lines.find((l) => l.startsWith('ARGS')) ?? ''; };
+  assert.match(await argsOf({ id: 'developer', model: 'sonnet', browser: true }), / --chrome /);
+  assert.doesNotMatch(await argsOf({ id: 'assistant', model: 'sonnet' }), /--chrome/);
+});
