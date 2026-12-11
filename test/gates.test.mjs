@@ -193,3 +193,14 @@ test('an agent ticket nudge (remind:<TICKET> or doneaudit:) goes out at most onc
   } finally { delete process.env.HQ_AGENT; }
   assert.equal((await post(cfg, [c], { channel: '#team', key: 'remind:T-80', text: 'owner nudge' })).sent, true, 'the owner is never held');
 });
+
+test('a queued post links to the message it answers, else its thread root, else nothing (FN 2026-12-11)', async () => {
+  const { outboxLink } = await import('../src/core/gates.mjs');
+  const { upsert } = await import('../src/core/store.mjs');
+  for (const ts of ['1796951166.477509', '1796973550.681639'])
+    upsert('messages', { source: 'slack', id: `C000000000:${ts}`, channel: 'C000000000', thread: 'C000000000:1796951166.477509', text: 'x', at: new Date().toISOString(), url: `https://ws.slack.com/archives/C000000000/p${ts.replace('.', '')}` }, 'source,id');
+  assert.equal(outboxLink({ thread: '1796951166.477509', key: 'reply:1796973550.681639' }), 'https://ws.slack.com/archives/C000000000/p1796973550681639');
+  assert.equal(outboxLink({ thread: '1796951166.477509', key: 'remind:A-1' }), 'https://ws.slack.com/archives/C000000000/p1796951166477509');
+  assert.equal(outboxLink({ thread: null }), null);
+  assert.equal(outboxLink({ thread: '1.000001' }), null);
+});

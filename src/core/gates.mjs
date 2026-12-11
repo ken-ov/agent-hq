@@ -145,7 +145,15 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
 }
 
 /** The owner's outbox: release-schedule and approval-channel posts waiting to be sent. */
-export const outbox = () => all("SELECT * FROM outbox WHERE status IN ('pending', 'failed') ORDER BY at");
+/** A message's stored permalink by its chat timestamp (ids are `<channel>:<ts>`), or null. */
+const urlOf = (ts) => (ts ? get("SELECT url FROM messages WHERE id LIKE '%:' || ? AND url IS NOT NULL LIMIT 1", ts)?.url ?? null : null);
+/** Where a queued post goes, for the board (FN 2026-12-11: the owner opens the thread before sending): the message a reply answers
+ *  (key reply:<ts>), else its thread root; null when that message is not synced. */
+export const outboxLink = (e) => {
+  const thread = String(e.thread ?? '').split(':').pop() || null;
+  return thread ? urlOf(String(e.key ?? '').match(/^reply:(\d+\.\d+)$/)?.[1]) ?? urlOf(thread) : null;
+};
+export const outbox = () => all("SELECT * FROM outbox WHERE status IN ('pending', 'failed') ORDER BY at").map((e) => ({ ...e, link: outboxLink(e) }));
 
 /** Owner only: send a queued post (every gate runs again) or discard it. */
 export async function sendQueued(cfg, adapters, id, { discard = false } = {}) {

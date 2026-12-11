@@ -395,8 +395,8 @@ function taskRow(t) {
     + cell('Age', a === 'now' ? 'today' : esc(a), 'c-age') + `<div class="more">${more}</div></div>`;
 }
 // A post only the owner sends (release schedule, a stakeholder channel): it waits in the outbox until `hq outbox send <id>`.
-const outboxRow = (o) => row({ id: `ob:${o.id}`, key: o.channel, title: String(o.text ?? '').split('\n')[0], line: `hq outbox send ${o.id}`, label: o.status === 'failed' ? 'Send failed, retry:' : 'To send:', labelCls: o.status === 'failed' ? 'x' : 'n', rail: 'violet',
-  right: `<span class="tag t-violet">your send</span><span>${esc(ago(o.at))}</span>`, more: `<div class="line pre">${rich(o.text)}</div>${o.status === 'failed' && o.out ? `<div class="line"><b>Last error:</b> ${esc(o.out)}</div>` : ''}<div class="links"><span>send: <code>hq outbox send ${esc(o.id)}</code></span><span>drop: <code>hq outbox discard ${esc(o.id)}</code></span></div>` });
+const outboxRow = (o) => row({ id: `ob:${o.id}`, key: o.channel, link: o.link, title: String(o.text ?? '').split('\n')[0], line: `hq outbox send ${o.id}`, label: o.status === 'failed' ? 'Send failed, retry:' : 'To send:', labelCls: o.status === 'failed' ? 'x' : 'n', rail: 'violet',
+  right: `<span class="tag t-violet">your send</span><span>${esc(ago(o.at))}</span>`, more: `${o.link ? `<div class="line"><a href="${esc(o.link)}" target="_blank" rel="noopener">Open thread in Slack ↗</a></div>` : ''}<div class="line pre">${rich(o.text)}</div>${o.status === 'failed' && o.out ? `<div class="line"><b>Last error:</b> ${esc(o.out)}</div>` : ''}<div class="links"><span>send: <code>hq outbox send ${esc(o.id)}</code></span><span>drop: <code>hq outbox discard ${esc(o.id)}</code></span></div>` });
 const redoRow = (r) => row({ id: `rd:${r.id}`, key: r.id, title: r.what, rail: 'gold', right: `<span class="tag t-gold">→ ${esc(r.to)}</span>`, more: `<div class="line">${rich(r.what)}</div><div class="links"><span>sent back to ${esc(r.to)}</span><span>${esc(r.status)}</span></div>` });
 
 // ---------- derived numbers ----------
