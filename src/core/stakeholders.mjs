@@ -83,6 +83,9 @@ export function dailyText(cfg, list, nowMs) {
   return [intro, ...groups.flatMap(([title, rows]) => ['', `*${title}*`, ...rows.map(line)])].join('\n');
 }
 
+/** Local hour with minutes (17.5 = 17:30): postHour / fromHour may name a half hour (FN 2026-12-11, core report at ~5:30 PM). */
+const hourOf = (cfg, ms) => { const d = local(cfg, ms); return d.getUTCHours() + d.getUTCMinutes() / 60; };
+
 /** Pure: is the daily post due, given the local day it was last queued? */
 export function dailyDue(cfg, s, lastDay, nowMs) {
   const d = s.dailyUpdate;
@@ -91,7 +94,7 @@ export function dailyDue(cfg, s, lastDay, nowMs) {
   if (d.until && day > d.until) return false;
   const workDays = cfg.teamActivity?.workDays ?? [1, 2, 3, 4, 5];
   if (!workDays.includes(local(cfg, nowMs).getUTCDay())) return false;
-  return lastDay !== day && local(cfg, nowMs).getUTCHours() >= (d.fromHour ?? 19);
+  return lastDay !== day && hourOf(cfg, nowMs) >= (d.fromHour ?? 19);
 }
 
 /**
@@ -103,7 +106,7 @@ export function batchOpen(cfg, s, lastBatchDay, nowMs) {
   if (s.postHour == null) return true;
   const workDays = cfg.teamActivity?.workDays ?? [1, 2, 3, 4, 5];
   if (!workDays.includes(local(cfg, nowMs).getUTCDay())) return false;
-  return lastBatchDay !== localDay(cfg, nowMs) && local(cfg, nowMs).getUTCHours() >= s.postHour;
+  return lastBatchDay !== localDay(cfg, nowMs) && hourOf(cfg, nowMs) >= s.postHour;
 }
 
 /** The posts owed now: [{ kind, s, keys?, stage?, thread?, day?, text, marks }]. Reads the store; writes nothing. */

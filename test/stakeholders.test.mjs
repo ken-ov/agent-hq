@@ -79,3 +79,9 @@ test('queue(): the posts wait in the outbox for the owner, nothing is sent, and 
   assert.ok(q.some((e) => e.thread === 'p1') && q.some((e) => e.key === 'stakeholder-daily:2026-12-09'));
   assert.equal(S.plan(cfg, Date.parse('2026-12-09T20:30:00Z')).length, 0);
 });
+
+test('postHour may name a half hour: 17.5 opens the batch from 17:30, not 17:29 (FN 2026-12-11)', () => {
+  const s = { ...cfg.stakeholders[0], postHour: 17.5 };
+  assert.equal(S.batchOpen(cfg, s, null, Date.parse('2026-12-09T17:29:00Z')), false);
+  assert.equal(S.batchOpen(cfg, s, null, Date.parse('2026-12-09T17:30:00Z')), true);
+});
