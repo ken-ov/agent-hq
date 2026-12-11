@@ -138,12 +138,18 @@ export function todoKeys(agent, d = new Date()) {
   const seen = Object.fromEntries(rows.map((r) => [taskJob(r.reason), r.at]));
   const held = new Set(claims().filter((c) => !c.owner.startsWith(`${agent.id}@`)).map((c) => c.key));
   const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k)); // past the stuck cap: first in line, to be decided
-  const todo = tasks().filter((t) => t.stage === 'todo' && !t.stuck && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime).map((t) => t.key);
+  const open = tasks().filter((t) => t.stage === 'todo' && !t.stuck && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
+  const todo = open.map((t) => t.key);
+  // A teammate waits on a task with an `ask:` line: it goes right after the capped keys. Filed and left in the plain todo order,
+  // such asks were built only when the owner pushed (seen live: twice in ten days).
+  const asked = open.filter((t) => t.ask && !capped.includes(t.key)).map((t) => t.key);
   // Capped keys take the free slots first, whatever their last session: dueTodo ranks by the oldest session, so one list let a todo
   // task that never had a session beat the UNSTICK run of a task that had one (seen live: 28 days past the cap, two slots lost).
   const free = opt.max - live.length;
   const first = dueTodo(capped, seen, { now: d.getTime(), busy: live, free, repeatMin: opt.repeatMin });
-  return [...first, ...dueTodo(todo.filter((k) => !capped.includes(k)), seen, { now: d.getTime(), busy: [...live, ...first], free: free - first.length, repeatMin: opt.repeatMin })];
+  const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: free - first.length, repeatMin: opt.repeatMin });
+  const ahead = [...first, ...second];
+  return [...ahead, ...dueTodo(todo.filter((k) => !capped.includes(k) && !asked.includes(k)), seen, { now: d.getTime(), busy: [...live, ...ahead], free: free - ahead.length, repeatMin: opt.repeatMin })];
 }
 
 /** The no-model gate for cadence runs: a shell command, exit 0 = there is work. "{hq}" = this install's CLI. */
@@ -174,6 +180,12 @@ export function triggerItems(agent, limit = 4) {
 /** What a `todo <KEY>` session is told: one task, end to end, or its blocker in the task file. */
 const taskLine = (key) => `- This run works ONLY ${key}, end to end: \`hq claim ${key}\`, read its task file and its tracker issue, do the work and move its status on evidence. Your own run keeps the inbox items, the redo items and every other task: leave them. Other tasks run in parallel sessions right now: claim a checkout before you use it (\`hq claim checkout:<dir>\`). It cannot move (a decision, a question, a person, an access): decide it yourself now when you are confident and the answer is clear from the code, the task and what already runs (built already -> close it as a duplicate; a question with a safe, reversible default -> take it, build it, write "decided by <you>: <what>, because <evidence>; to reverse: <how>"). Only what you cannot decide alone (money, a contract others built on, deleting data, a message to a real person, access between tenants, or a real toss-up) is left: write the exact blocker as \`stuck:\` in workspace/tasks/${key}.md (who owes what, since when) and ask that person where they read. A task left todo with no \`stuck:\` gets a new session later; a run that ends without touching ${key} is a miss.\n`;
 
+/** A task that answers a teammate's ask (`ask:` line): the session builds it to the test environment and answers in that thread. */
+export function askLine(key) {
+  const ask = tasks().find((x) => x.key === key)?.ask;
+  return ask ? `- TEAMMATE ASK: ${key} answers a teammate's ask (${ask}). In THIS run: build it test-first, open the PR, merge on green checks, deploy to the test environment and test it there for real, move the status on evidence, then one short reply in that thread (the teammate's language, tag them) saying what is live and what they can do now. A plan, a task or an "on it" reply alone is a miss. Blocked by something only the owner can decide: \`stuck:\` naming the owner, and say so in the thread.\n` : '';
+}
+
 /** Twins are looked for when a task is stuck, not before: a stuck task's session is told which started or done issues say the same thing, until the task file names them. */
 export function twinLine(key) {
   const t = tasks().find((x) => x.key === key);
@@ -201,7 +213,7 @@ export function composePrompt(cfg, agent, reason) {
     read('playbook/rules/core.md'),
     read('playbook/expectations.md'),
     procedure,
-    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
+    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id })}`,
     items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');

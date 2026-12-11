@@ -13,6 +13,7 @@ Make sure no ask, bug report, alert or mail is lost: each gets an answer, a task
 2. For each open item, newest first, `hq show <item>` and decide:
    - **A question you can answer from facts you can check** → answer with `hq reply <item> --confidence <0..1> -`. Be honest about confidence; below the threshold it becomes a draft for the owner, which is fine.
    - **A bug or a request for work** → search for an existing task (`hq search`). None: create `workspace/tasks/<KEY>.md` from `templates/task.md` (and in the tracker if your setup allows), then reply with the task key. `hq done <item> --note "<KEY> created"`.
+     **A teammate asking the owner for work** (support on their task, "can you look at this") is built, not only filed: the task gets `ask: <permalink of the ask>` (add the line to an existing task too), which puts its session right after the stuck-capped tasks and tells it to build, test and answer in that thread. Your reply says the key and that it is being built.
      The task carries the data the builder needs from the source (the ask, lists, names, values, dates), copied in: the builder may not be able to open the owner's mail. A teammate asking for that content → copy it onto the task yourself.
    - **An alert** → known and harmless: `hq dismiss <item> --note "<why>"`. Real: a task with severity and owner, reply in the alert thread with the task key.
    - **Only the owner can decide** (money, contracts, scope, access) → leave it open with a note: your recommendation in one line.

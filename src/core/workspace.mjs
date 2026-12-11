@@ -25,7 +25,7 @@ export function init() {
 
 const STAGES = ['todo', 'doing', 'review', 'blocked', 'done'];
 
-/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, parked, done: [lines], mtime }. */
+/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, parked, ask, done: [lines], mtime }. */
 export function parseTask(file, text) {
   const field = (k) => text.match(new RegExp(`^${k}:[ \\t]*(.*)$`, 'mi'))?.[1].trim() ?? '';
   const head = text.match(/^#\s+(\S+)\s+(.*)$/m);
@@ -40,6 +40,8 @@ export function parseTask(file, text) {
     link: field('link'),
     next: field('next'),
     stuck: field('stuck'), parked: field('parked'),
+    // ask: the permalink of a teammate's work ask this task answers; its session builds it first and answers there (dispatcher todoKeys).
+    ask: field('ask'),
     done: doneSection.split('\n').filter((l) => /^- /.test(l)).map((l) => l.slice(2).trim()),
   };
 }
