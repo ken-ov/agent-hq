@@ -266,10 +266,10 @@ const commands = {
     if (!['send', 'discard'].includes(act) || !id) die('usage: hq outbox [list] | hq outbox send <id> | hq outbox discard <id>');
     print(await g.sendQueued(cfg, adapters, id, { discard: act === 'discard' }));
   },
-  async done() { const { setStatus } = await import('../src/core/inbox.mjs'); print(setStatus(f._[0], 'done', { note: f.note })); },
+  async done() { const { setStatus } = await import('../src/core/inbox.mjs'); print(setStatus(f._[0], 'done', { note: f.note, dropDraft: Boolean(f['drop-draft']) })); },
   async dismiss() {
     if (!f.note) die('hq dismiss needs --note "<why>"');
-    const { setStatus } = await import('../src/core/inbox.mjs'); print(setStatus(f._[0], 'dismissed', { note: f.note }));
+    const { setStatus } = await import('../src/core/inbox.mjs'); print(setStatus(f._[0], 'dismissed', { note: f.note, dropDraft: Boolean(f['drop-draft']) }));
   },
   async claim() {
     const { claim } = await import('../src/core/board.mjs');

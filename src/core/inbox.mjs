@@ -221,6 +221,10 @@ export function setStatus(idOrRef, status, fields = {}) {
   const own = it.summary?.match(/^[A-Z][A-Z0-9]*-\d+/)?.[0];
   if (['done', 'dismissed'].includes(status) && it.reason === BLOCKER_REASON && !(fields.note ?? '').match(/\b[A-Z][A-Z0-9]*-\d+\b/g)?.some((k) => k !== own))
     throw new Error(`${it.ref} is a blocker a teammate handed you: ${status} needs --note naming the task (not ${own ?? 'the issue itself'}) that tracks the unblock, e.g. "K-12 tracks it, replied"`);
+  // An agent may not close an item whose answer is still a draft: the draft vanished from the board and the asker got nothing
+  // (FN 2026-12-11). Send it (the owner), or pass dropDraft when no answer is owed.
+  if (['done', 'dismissed'].includes(status) && it.status === 'drafted' && process.env.HQ_AGENT && !fields.dropDraft)
+    throw new Error(`${it.ref}'s answer is still a draft the asker never got; leave it for the owner's send, or pass --drop-draft if no answer is owed`);
   run('UPDATE items SET status = ?, note = coalesce(?, note), draft = coalesce(?, draft), confidence = coalesce(?, confidence), updated = ? WHERE ref = ?',
     status, fields.note ?? null, fields.draft ?? null, fields.confidence ?? null, new Date().toISOString(), it.ref);
   return item(it.ref);

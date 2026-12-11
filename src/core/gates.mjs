@@ -3,7 +3,8 @@
 //   - reply: confidence below reply.minConfidence, or a channel outside reply.allowedChannels -> kept as a draft for the owner
 //   - post: the channel must be in reply.allowedChannels; a --key already sent today is refused (no duplicate reminders)
 //   - every tag in the text must be a known person (config team or owner)
-//   - workspace/state/slack-review-required exists -> an agent's thread reply is refused (one in reply.alertChannels excepted)
+//   - workspace/state/slack-review-required exists -> an agent's thread reply waits in the outbox for the owner, a thread reminder
+//     is refused (one in reply.alertChannels excepted)
 //     and its top-level keyed reminder waits in the outbox for the owner's send; the owner's own posts go through
 //   - with reply.reviewDigest set, a review:<KEY> post is queued (review_batch) and goes out as ONE list at most every
 //     reviewDigest.everyMin inside reviewDigest.hours / workDays (sendReviewDigest, run by the dispatcher); never one post per PR
@@ -99,8 +100,11 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
   const alertReply = Boolean(thread) && (cfg.reply.alertChannels ?? []).includes(channel);
   const held = Boolean(process.env.HQ_AGENT) && needsReview && !alertReply && existsSync(ws('state', 'slack-review-required'));
   // A held top-level reminder (due date, status update) waits in the outbox for the owner's send instead of being refused:
-  // refused, the team got no reminder for a week (FN 2026-12-10). A held thread reply is still refused.
-  const forOwner = release || (cfg.reply.approvalChannels ?? []).includes(channel) || (held && !thread);
+  // refused, the team got no reminder for a week (FN 2026-12-10). A held thread reply that answers someone (no reminder key)
+  // waits there too: refused, an agent's answer to a teammate's ask sat as a draft, the item was closed, and the thread got
+  // nothing (FN 2026-12-11). A reminder posted into a thread is still refused.
+  const threadAnswer = Boolean(thread) && !/^(?:remind|reminder|cutoff|doneaudit|deploy):/.test(key ?? '');
+  const forOwner = release || (cfg.reply.approvalChannels ?? []).includes(channel) || (held && (!thread || threadAnswer));
   if (held && !forOwner) {
     throw new GateError('automatic replies, reminders and release posts are draft-only pending review', 'review');
   }

@@ -32,6 +32,13 @@ test('a channel outside allowedChannels becomes a draft', async () => {
   assert.match(r.why.join(), /not in reply.allowedChannels/);
 });
 
+test('an agent cannot close an item whose answer is still a draft (FN 2026-12-11: the asker got nothing)', async () => {
+  const { setStatus } = await import('../src/core/inbox.mjs');
+  process.env.HQ_AGENT = 'assistant';
+  try { assert.throws(() => setStatus('ask:demo:q2', 'done', { note: 'K-1 tracks it' }), /still a draft/); } finally { delete process.env.HQ_AGENT; }
+  assert.equal(item('ask:demo:q2').status, 'drafted');
+});
+
 test('high confidence in an allowed channel is sent in the thread and closes the item', async () => {
   const r = await reply(cfg, [chat], 'ask:demo:q1', 'Yes <@u-alice>', { confidence: 0.9 });
   assert.equal(r.sent, true);
@@ -54,13 +61,15 @@ test('STOP blocks every send', async () => {
   rmSync(ws('STOP'));
 });
 
-test('while slack-review-required is set, an agent thread reply is refused, its reminder queues for the owner, and the owner still posts', async () => {
+test('while slack-review-required is set, an agent thread reply and its reminder queue for the owner, a thread reminder is refused, and the owner still posts', async () => {
   const flag = ws('state', 'slack-review-required');
   writeFileSync(flag, '');
   const before = sent.length;
   process.env.HQ_AGENT = 'assistant';
   try {
-    await assert.rejects(post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'done' }), (e) => e.code === 'review');
+    const tq = await post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'done' });
+    assert.equal(tq.queued, true, 'a held thread answer waits in the outbox for the owner (FN 2026-12-11), never refused and lost');
+    await assert.rejects(post(cfg, [chat], { channel: '#team', thread: 'q1', key: 'remind:T-1', text: 'ping again' }), (e) => e.code === 'review');
     const rq = await post(cfg, [chat], { channel: '#team', key: 'remind:T-1', text: 'ping' });
     assert.equal(rq.queued, true, 'a held top-level reminder waits in the outbox for the owner');
     cfg.reply.alertChannels = ['#team'];
