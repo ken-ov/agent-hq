@@ -8,6 +8,7 @@ playbook/
 ├── roles.md          who builds, who reviews, the redo loop, the quality bar per role
 ├── rules/            always-on rules (core.md is prepended to every agent prompt)
 │   ├── core.md         run protocol, gates, safety floor
+│   ├── workflow.md     ticket states and the Done gate (Done = live on prod), prepended after core.md
 │   ├── engineering.md  root cause, verification, tests, git, release safety
 │   └── messaging.md    how agents write to people
 ├── agents/           one procedure per agent id (the agent's prompt): triage, developer, supervisor, auditor, code-reviewer,
@@ -21,7 +22,7 @@ playbook/
 
 When the dispatcher starts an agent it builds the prompt from, in order:
 
-1. `rules/core.md`
+1. `rules/core.md`, then `rules/workflow.md`
 2. `expectations.md`
 3. `agents/<id>.md` (the `prompt` field of the agent in `hq.config.json`)
 4. the reason the run started (new inbox items, a time slot, a cadence) and `hq brief --role <role>`

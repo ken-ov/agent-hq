@@ -211,6 +211,7 @@ export function composePrompt(cfg, agent, reason) {
   return [
     PREFLIGHT_NOTICE,
     read('playbook/rules/core.md'),
+    read('playbook/rules/workflow.md'),
     read('playbook/expectations.md'),
     procedure,
     `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
