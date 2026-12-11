@@ -41,6 +41,11 @@ test('one reply per stakeholder: greets, lists every watched issue with title by
   assert.deepEqual(replies[0].marks, ['stakeholder:u-pat:ABC-1:ready', 'stakeholder:u-pat:ABC-2:ready']);
 });
 
+test('autoReport false plans nothing for that stakeholder', () => {
+  const off = { ...cfg, stakeholders: cfg.stakeholders.map((x) => ({ ...x, autoReport: false })) };
+  assert.equal(S.plan(off, Date.parse('2026-12-09T05:00:00Z')).length, 0);
+});
+
 test('the daily post is due once per working day from fromHour, never after until', () => {
   const s = cfg.stakeholders[0];
   assert.equal(S.dailyDue(cfg, s, null, Date.parse('2026-12-09T19:00:00Z')), true);

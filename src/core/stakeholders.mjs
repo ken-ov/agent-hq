@@ -113,6 +113,8 @@ export function batchOpen(cfg, s, lastBatchDay, nowMs) {
 export function plan(cfg, nowMs = Date.now()) {
   const out = [];
   for (const s of stakeholders(cfg)) {
+    // autoReport false: no thread reply and no daily post for this stakeholder; a person writes them.
+    if (s.autoReport === false) continue;
     const id = s.ids[sourceOf(s)];
     const batch = `stakeholder-batch:${id}`;
     if (!batchOpen(cfg, s, kv(batch), nowMs)) continue;
