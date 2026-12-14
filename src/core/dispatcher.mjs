@@ -23,7 +23,6 @@ import { twins, unseenTwins, twinText } from './twins.mjs';
 import * as sess from './sessions.mjs';
 import { liveReport, idleNoBlocker } from './team-activity.mjs';
 import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
-import { plan as stakeholderPlan, queue as stakeholderQueue } from './stakeholders.mjs';
 import { probeMcp, MCP_EVERY_MIN } from './mcp-health.mjs';
 // A write to the sessions table never stops an agent.
 const safe = (fn) => { try { return fn(); } catch { return undefined; } };
@@ -230,7 +229,6 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
   let judging = null;
   let answering = null;
   let digesting = null;
-  let informing = null;
   let probing = null;
 
   async function sync(force = false) {
@@ -399,11 +397,6 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     // Review digest (opt-in reply.reviewDigest): queued review:<KEY> posts go out as one list, everyMin apart, inside the hours.
     if (!digesting && safe(() => reviewDigestDue(cfg))) {
       digesting = sendReviewDigest(cfg, adapters).then((r) => r.sent && log(`review digest: ${r.count} ping(s) posted`)).catch((e) => log(`review digest failed: ${e.message}`)).finally(() => { digesting = null; });
-    }
-    // Stakeholder loop (cfg.stakeholders): thread replies when watched issues are ready or live, and the daily status post;
-    // an approval channel queues them in the outbox for the owner.
-    if (!informing && safe(() => stakeholderPlan(cfg).length)) {
-      informing = stakeholderQueue(cfg, adapters).then((n) => n && log(`stakeholder loop: ${n} post(s) queued or sent`)).catch((e) => log(`stakeholder loop failed: ${e.message}`)).finally(() => { informing = null; });
     }
     // The MCP servers the Claude Code sessions load (mcp-health.mjs): hourly, beside the agents, each one a source `mcp:<name>`.
     if (!probing && cfg.runner.type === 'claude-code' && Date.now() - Date.parse(kv('mcp:last') ?? 0) >= MCP_EVERY_MIN * 60e3) {
