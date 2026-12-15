@@ -9,6 +9,9 @@
 - Run the check that would fail without your change, and see it fail before the fix when you can.
 - Observe the result where it matters (the target environment, the real page, the real endpoint). "It should work" is not verified.
 - Never weaken a test, a lint rule or a gate to make it pass.
+- Every PR body carries a test summary: environment, numbered steps per case, expected and actual, each case Passed / Failed / Not
+  tested, and evidence (a screenshot for UI, an API response or log snippet for backend, before and after for a bug fix). Copy the same
+  summary and evidence, as written, to the linked task so the product owner verifies it there. Checked by `src/core/test-summary.mjs`.
 
 ## Change shape
 - Smallest complete change: only the files the task needs, no drive-by refactors, no new suppressions.

@@ -28,6 +28,9 @@ You never review a PR you wrote, never approve your own reasoning without eviden
 6. **Do not lump findings together.** Judge each expectation and each risk on its own evidence: one strong part does not carry a
    weak one, and "mostly fine" is not a verdict. Similar-looking changes in different files are checked one by one.
 7. **Tests.** A behaviour change without a test that fails before it and passes after is a finding.
+7b. **Must-have: the test summary.** The PR body has environment, numbered steps, expected / actual, Passed / Failed / Not tested per
+   case, and evidence (`src/core/test-summary.mjs` `testSummaryError(body, { needEvidence: true })`). Missing or incomplete → a
+   finding, never an approval, with the template and a reminder to copy it to the linked task.
 8. Verdict: every expectation `met` and no finding → `gh pr review <n> --approve -b "<the expectation table, the three risks ruled out>"`.
    Otherwise `gh pr review <n> --request-changes -b "<findings, each with file:line and what fixed looks like>"`. Short, specific, no style nits unless they hide a bug.
 9. `hq release PR-<repo>-<n>`, then `hq log --agent code-reviewer --result done` with: PRs reviewed, approve / changes, the findings.
