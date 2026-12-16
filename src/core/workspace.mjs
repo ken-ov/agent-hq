@@ -25,7 +25,7 @@ export function init() {
 
 const STAGES = ['todo', 'doing', 'review', 'blocked', 'done'];
 
-/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, parked, ask, done: [lines], mtime }. */
+/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, parked, resume, ask, done: [lines], mtime }. */
 export function parseTask(file, text) {
   const field = (k) => text.match(new RegExp(`^${k}:[ \\t]*(.*)$`, 'mi'))?.[1].trim() ?? '';
   const head = text.match(/^#\s+(\S+)\s+(.*)$/m);
@@ -39,12 +39,15 @@ export function parseTask(file, text) {
     owner: field('owner'),
     link: field('link'),
     next: field('next'),
-    stuck: field('stuck'), parked: field('parked'),
+    stuck: field('stuck'), parked: field('parked'), resume: field('resume'),
     // ask: the permalink of a teammate's work ask this task answers; its session builds it first and answers there (dispatcher todoKeys).
     ask: field('ask'),
     done: doneSection.split('\n').filter((l) => /^- /.test(l)).map((l) => l.slice(2).trim()),
   };
 }
+
+/** Pure: a started task with no PR and no blocker. It has one way out: a session that works it to its PR, or writes the blocker. */
+export const unfinished = (t) => Boolean(t) && t.stage === 'doing' && !t.stuck && !t.parked && !/\/pull\/\d+/.test([t.link, ...(t.done ?? [])].join(' '));
 
 export function tasks() {
   if (!existsSync(ws('tasks'))) return [];

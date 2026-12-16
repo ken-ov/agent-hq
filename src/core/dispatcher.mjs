@@ -15,7 +15,7 @@ import { all, get, run, kv } from './store.mjs';
 import { derive, waitingThreads } from './inbox.mjs';
 import { sourceOk, sourceFailed, releaseOwner, claims } from './board.mjs';
 import { brief } from './brief.mjs';
-import { stopped, redoItems, logRun, tasks } from './workspace.mjs';
+import { unfinished, stopped, redoItems, logRun, tasks } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
 import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
@@ -105,9 +105,11 @@ export function reasonFor(cfg, agent, d = new Date()) {
 // the agent's hours and held by a usage limit like every job.
 // A task whose tracker issue is in the backlog waits until no other todo task is due, then goes in backlog.mjs order, and only while
 // fewer than backlogWip of the agent's tasks are in work (doing / review, not stuck): finish before starting. backlogWip 0 = never.
-// A todo task of a low project waits there too. A task left in `doing` with no PR, no blocker and no edit for repeatMin, that nobody
-// claims, was started and dropped: it gets a session before any new task.
-export const TASK_SESSIONS = { max: 2, repeatMin: 240, backlogWip: 3 };
+// A todo task of a low project waits there too. A started task with no PR and no blocker (workspace.mjs unfinished) gets a session back
+// resumeMin after its last one, before any new task, until it is done: a session that died with a commit and no PR was never picked up
+// again. After resumeTries sessions it waits repeatMin between them and its run must split it. One that had no session (the agent's own
+// run works it) waits until its file is quiet for repeatMin.
+export const TASK_SESSIONS = { max: 2, repeatMin: 240, backlogWip: 3, resumeMin: 10, resumeTries: 4 };
 /** Pure: the task key of a `todo <KEY>` job, else null. */
 export const taskJob = (reason = '') => /^todo (\S+)/.exec(String(reason))?.[1] ?? null;
 /**
@@ -134,10 +136,6 @@ export function overStuck(agent, d = new Date()) {
   return Object.entries(since).map(([key, at]) => ({ key, days: Math.floor((now - Date.parse(at)) / 864e5) })).filter((o) => o.days >= STUCK_MAX_DAYS).sort((a, b) => b.days - a.days);
 }
 
-/** Pure: a task in `doing` that nobody moved for `min` minutes, with no PR and no blocker. */
-export const isDropped = (t, now = Date.now(), min = TASK_SESSIONS.repeatMin) => t.stage === 'doing' && !t.stuck && !t.parked
-  && !/\/pull\/\d+/.test([t.link, ...(t.done ?? [])].join(' ')) && now - t.mtime >= min * 60e3;
-
 export function todoKeys(agent, d = new Date()) {
   if (!agent.taskSessions) return [];
   const opt = { ...TASK_SESSIONS, ...(agent.taskSessions === true ? {} : agent.taskSessions) };
@@ -159,14 +157,17 @@ export function todoKeys(agent, d = new Date()) {
   const free = opt.max - live.length;
   const first = dueTodo(capped, seen, { now: d.getTime(), busy: live, free, repeatMin: opt.repeatMin });
   const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: free - first.length, repeatMin: opt.repeatMin });
-  const dropped = mine.filter((t) => isDropped(t, d.getTime(), opt.repeatMin) && (!t.owner || t.owner === agent.id) && !held.has(t.key)).map((t) => t.key);
-  const resume = dueTodo(dropped, seen, { now: d.getTime(), busy: [...live, ...first, ...second], free: free - first.length - second.length, repeatMin: opt.repeatMin });
+  const sessions = (k) => rows.filter((r) => taskJob(r.reason) === k).length;
+  const quiet = (t) => (seen[t.key] ? d.getTime() - Date.parse(seen[t.key]) >= (sessions(t.key) >= opt.resumeTries ? opt.repeatMin : opt.resumeMin) * 60e3 : d.getTime() - t.mtime >= opt.repeatMin * 60e3);
+  const resume = mine.filter((t) => unfinished(t) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && ![...live, ...first, ...second].includes(t.key) && quiet(t))
+    .map((t) => t.key).slice(0, Math.max(0, free - first.length - second.length));
   const ahead = [...first, ...second, ...resume];
   const plain = dueTodo(todo.filter((k) => !capped.includes(k) && !asked.includes(k)), seen, { now: d.getTime(), busy: [...live, ...ahead], free: free - ahead.length, repeatMin: opt.repeatMin });
   const taken = [...ahead, ...plain];
   const wip = mine.filter((t) => ['doing', 'review'].includes(t.stage) && !t.stuck && (!t.owner || t.owner === agent.id)).length;
   if (wip >= opt.backlogWip) return taken;
-  const backlog = backlogOrder(open.filter((t) => inBacklog.has(t.key) && !capped.includes(t.key) && !asked.includes(t.key)).map((t) => t.key), issues);
+  const backlog = backlogOrder(open.filter((t) => inBacklog.has(t.key) && !capped.includes(t.key) && !asked.includes(t.key)).map((t) => t.key), issues,
+    mine.filter((t) => ['todo', 'doing'].includes(t.stage) && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id)).map((t) => t.key));
   return [...taken, ...dueTodo(backlog, seen, { now: d.getTime(), busy: [...live, ...taken], free: free - taken.length, repeatMin: opt.repeatMin, ranked: true })];
 }
 
@@ -206,10 +207,11 @@ export function backlogLine(key) {
   return `- BACKLOG: no todo task was waiting, so ${key} is next by project and milestone (project: ${p.project?.name ?? 'none'}${p.milestone ? `; milestone: ${p.milestone.name}` : ''}). Before any code, check that it is still owed: built already or no longer true -> close it with that evidence. It depends on work that is not finished -> write \`stuck: waits for <KEY>, <why>\` and leave it in the backlog.\n`;
 }
 
-/** A dropped task's session continues what is there. */
+/** An unfinished task's session continues what is there. */
 export function resumeLine(key) {
-  const t = tasks().find((x) => x.key === key);
-  return t && isDropped(t) ? `- RESUME: an earlier session started ${key} and ended with no PR. Do not start over: find its branch and any uncommitted files in the checkout the task file names, and finish from there to a PR.\n` : '';
+  if (!unfinished(tasks().find((x) => x.key === key))) return '';
+  const n = get("SELECT count(*) AS n FROM jobs WHERE reason = ? AND status = 'done'", `todo ${key}`).n;
+  return `- RESUME: ${key} is started and not finished. Do not start over: read its \`resume:\` line, find its branch, commits and uncommitted files in the checkout the task file names, and finish from there to a PR.${n >= TASK_SESSIONS.resumeTries ? ` ${n} sessions left it unfinished: it is too big for one. Ship the part that works as its own PR in this run and file the rest as its own task.` : ''}\n`;
 }
 
 /** A task that answers a teammate's ask (`ask:` line): the session builds it to the test environment and answers in that thread. */

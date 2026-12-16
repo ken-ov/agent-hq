@@ -296,6 +296,9 @@ const commands = {
     const agent = f.agent ?? process.env.HQ_AGENT ?? die('hq log needs --agent');
     // The auditor's run is done only when its audit closed: every census row has a verdict (src/core/audit.mjs).
     if (agent === 'auditor' && f.result === 'done' && !(await import('../src/core/audit.mjs')).stateOf().closed) die('hq log: the audit is not closed. `hq audit close` lists the rows with no verdict; rule on them, or log --result partial and name the rows you could not judge');
+    // Started = finished: a task session does not end with its task started, no PR and no blocker, unless it hands over with `resume:`.
+    if (process.env.HQ_TASK) { const { tasks, unfinished } = await import('../src/core/workspace.mjs'); const t = tasks().find((x) => x.key === process.env.HQ_TASK);
+      if (unfinished(t) && (f.result === 'done' || t.resume.length < 20)) die(`${t.key} is started and not finished: its task file names no PR and no blocker. Keep working it to its PR. It cannot move -> \`stuck:\`. No room left in this run -> push the branch, write \`resume: <checkout, branch, what works, next step>\` and log --result partial.`); }
     print(logRun({ agent, task: process.env.HQ_TASK || null, result: f.result ?? die('hq log needs --result'), summary: f.summary ?? '', body: f.stdin ? await stdin() : '' }));
   },
   async lesson() { const { lesson } = await import('../src/core/workspace.mjs'); lesson(f._.join(' ') || die('usage: hq lesson "<text>"'), process.env.HQ_AGENT ?? 'owner'); print('lesson recorded'); },

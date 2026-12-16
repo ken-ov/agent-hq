@@ -72,7 +72,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
                                            // a task stuck for 7 days (its `stuck:` line; a `parked:` line stops the clock) goes first, as a run that must decide it.
                                            // no todo task due -> tasks whose issue is in the tracker's backlog, by project priority, then milestone, then
                                            // issue priority, while fewer than `backlogWip` (3; 0 = never) of its tasks are in work;
-                                           // a todo task of a low project waits there too. A `doing` task with no PR and no edit for repeatMin is resumed first.
+                                           // a todo task of a low project waits there too. A `doing` task with no PR and no blocker gets a session back
+                                           // `resumeMin` (10) after its last one, before any new task; after `resumeTries` (4) sessions its run must split it.
       "teamNotes": { "fromHour": 9 },      // once per working day, while teammates' started tasks sit idle with no blocker named,
                                            // start with reason "team-notes KEY,..." to refresh their notes (teamActivity.notesDir)
       "model": "haiku",                    // overrides runner.model
