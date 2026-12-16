@@ -18,7 +18,8 @@
 //   person  { id, name, handle, isBot }
 //   message { id, channel, thread, author, authorName, text, mentions: [id], at: ISO, url, kind: 'chat'|'mail', unread }
 //   issue   { key, title, body, state, stateType: 'triage'|'backlog'|'unstarted'|'started'|'completed'|'canceled',
-//             assignee, assigneeName, author, labels: [], url, createdAt, updatedAt }
+//             assignee, assigneeName, author, labels: [], url, createdAt, updatedAt,
+//             plan: { priority, project: { name, priority, order, started, paused }, milestone: { name, order }, blockedBy: [key], parent } }   (optional)
 //   comment { id, issueKey, author, authorName, body, at }
 //   alert   { id, title, level, project, url, firstSeen, lastSeen, count, status: 'open'|'resolved' }
 

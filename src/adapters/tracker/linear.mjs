@@ -9,8 +9,19 @@ const QUERY = `query($team: ID!, $since: DateTimeOrDuration!, $after: String) {
   issues(first: 50, after: $after, orderBy: updatedAt, filter: { team: { id: { eq: $team } }, updatedAt: { gt: $since } }) {
     nodes { id identifier title description url createdAt updatedAt dueDate
       state { name type } assignee { id name } creator { id } labels { nodes { name } }
+      priority project { name priority sortOrder status { type } } projectMilestone { name sortOrder } parent { identifier }
+      inverseRelations(first: 20) { nodes { type issue { identifier } } }
       comments(first: 40) { nodes { id body createdAt user { id name } } } }
     pageInfo { hasNextPage endCursor } } }`;
+
+/** Pure: where an issue stands in the backlog (core/backlog.mjs). A project changed alone shows on its issues' next update. */
+export const planOf = (i) => ({
+  priority: i.priority ?? 0,
+  ...(i.project && { project: { name: i.project.name, priority: i.project.priority ?? 0, order: i.project.sortOrder ?? 0, started: i.project.status?.type === 'started', paused: i.project.status?.type === 'paused' } }),
+  ...(i.projectMilestone && { milestone: { name: i.projectMilestone.name, order: i.projectMilestone.sortOrder } }),
+  ...(i.parent && { parent: i.parent.identifier }),
+  blockedBy: (i.inverseRelations?.nodes ?? []).filter((r) => r.type === 'blocks' && r.issue).map((r) => r.issue.identifier),
+});
 
 export default defineAdapter({
   id: 'linear',
@@ -42,7 +53,7 @@ export default defineAdapter({
             sink.issue({
               key: i.identifier, title: i.title, body: i.description, state: i.state.name, stateType: i.state.type, assignee: i.assignee?.id,
               assigneeName: i.assignee?.name, author: i.creator?.id, labels: i.labels.nodes.map((l) => l.name), url: i.url,
-              createdAt: i.createdAt, updatedAt: i.updatedAt, dueDate: i.dueDate,
+              createdAt: i.createdAt, updatedAt: i.updatedAt, dueDate: i.dueDate, plan: planOf(i),
             });
             for (const c of i.comments.nodes) sink.comment({ id: c.id, issueKey: i.identifier, author: c.user?.id, authorName: c.user?.name ?? 'integration', body: c.body, at: c.createdAt });
           }

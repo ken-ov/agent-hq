@@ -22,6 +22,7 @@ import { orderReverts } from './evolve.mjs';
 import { twins, unseenTwins, twinText } from './twins.mjs';
 import * as sess from './sessions.mjs';
 import { liveReport, idleNoBlocker } from './team-activity.mjs';
+import { backlogOrder } from './backlog.mjs';
 import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
 import { probeMcp, MCP_EVERY_MIN } from './mcp-health.mjs';
 // A write to the sessions table never stops an agent.
@@ -102,18 +103,20 @@ export function reasonFor(cfg, agent, d = new Date()) {
 // tasks waiting for days behind the first one. With this on, each todo task of the agent that nobody works gets a session of its
 // own (job reason `todo <KEY>`), at most `max` at once, beside the agent's own run and outside runner.maxSessions. Still inside
 // the agent's hours and held by a usage limit like every job.
-export const TASK_SESSIONS = { max: 2, repeatMin: 240 };
+// A task whose tracker issue is in the backlog waits until no other todo task is due, then goes in backlog.mjs order, and only while
+// fewer than backlogWip of the agent's tasks are in work (doing / review, not stuck): finish before starting. backlogWip 0 = never.
+export const TASK_SESSIONS = { max: 2, repeatMin: 240, backlogWip: 3 };
 /** Pure: the task key of a `todo <KEY>` job, else null. */
 export const taskJob = (reason = '') => /^todo (\S+)/.exec(String(reason))?.[1] ?? null;
 /**
  * Pure: which todo keys get a session now. A key never started first (in the given order), then the one whose last session is
  * oldest, so every task gets a session before any gets a second; a key waits repeatMin after its last session (a session that
- * could not move it writes `stuck:` in the task file, which takes the key out of the list).
+ * could not move it writes `stuck:` in the task file, which takes the key out of the list). ranked: the given order is the order.
  */
-export function dueTodo(keys = [], seen = {}, { now = Date.now(), busy = [], free = 0, repeatMin = TASK_SESSIONS.repeatMin } = {}) {
+export function dueTodo(keys = [], seen = {}, { now = Date.now(), busy = [], free = 0, repeatMin = TASK_SESSIONS.repeatMin, ranked = false } = {}) {
   const last = (k) => Date.parse(seen[k] ?? '') || 0;
   return keys.map((k, i) => ({ k, i })).filter(({ k }) => !busy.includes(k) && now - last(k) >= repeatMin * 60e3)
-    .sort((a, b) => last(a.k) - last(b.k) || a.i - b.i).slice(0, Math.max(0, free)).map(({ k }) => k);
+    .sort((a, b) => (ranked ? 0 : last(a.k) - last(b.k)) || a.i - b.i).slice(0, Math.max(0, free)).map(({ k }) => k);
 }
 /** The todo tasks of this agent that get a session now: its own or unowned, not stuck, not claimed by anyone else, oldest first. */
 export const STUCK_MAX_DAYS = 7;
@@ -137,8 +140,11 @@ export function todoKeys(agent, d = new Date()) {
   const seen = Object.fromEntries(rows.map((r) => [taskJob(r.reason), r.at]));
   const held = new Set(claims().filter((c) => !c.owner.startsWith(`${agent.id}@`)).map((c) => c.key));
   const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k)); // past the stuck cap: first in line, to be decided
-  const open = tasks().filter((t) => t.stage === 'todo' && !t.stuck && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
-  const todo = open.map((t) => t.key);
+  const issues = all('SELECT key, state_type, plan FROM issues').map((i) => ({ ...i, plan: i.plan ? JSON.parse(i.plan) : {} }));
+  const inBacklog = new Set(issues.filter((i) => i.state_type === 'backlog').map((i) => i.key));
+  const mine = tasks();
+  const open = mine.filter((t) => t.stage === 'todo' && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
+  const todo = open.filter((t) => !inBacklog.has(t.key)).map((t) => t.key);
   // A teammate waits on a task with an `ask:` line: it goes right after the capped keys. Filed and left in the plain todo order,
   // such asks were built only when the owner pushed (seen live: twice in ten days).
   const asked = open.filter((t) => t.ask && !capped.includes(t.key)).map((t) => t.key);
@@ -148,7 +154,12 @@ export function todoKeys(agent, d = new Date()) {
   const first = dueTodo(capped, seen, { now: d.getTime(), busy: live, free, repeatMin: opt.repeatMin });
   const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: free - first.length, repeatMin: opt.repeatMin });
   const ahead = [...first, ...second];
-  return [...ahead, ...dueTodo(todo.filter((k) => !capped.includes(k) && !asked.includes(k)), seen, { now: d.getTime(), busy: [...live, ...ahead], free: free - ahead.length, repeatMin: opt.repeatMin })];
+  const plain = dueTodo(todo.filter((k) => !capped.includes(k) && !asked.includes(k)), seen, { now: d.getTime(), busy: [...live, ...ahead], free: free - ahead.length, repeatMin: opt.repeatMin });
+  const taken = [...ahead, ...plain];
+  const wip = mine.filter((t) => ['doing', 'review'].includes(t.stage) && !t.stuck && (!t.owner || t.owner === agent.id)).length;
+  if (wip >= opt.backlogWip) return taken;
+  const backlog = backlogOrder(open.filter((t) => inBacklog.has(t.key) && !capped.includes(t.key) && !asked.includes(t.key)).map((t) => t.key), issues);
+  return [...taken, ...dueTodo(backlog, seen, { now: d.getTime(), busy: [...live, ...taken], free: free - taken.length, repeatMin: opt.repeatMin, ranked: true })];
 }
 
 /** The no-model gate for cadence runs: a shell command, exit 0 = there is work. "{hq}" = this install's CLI. */
@@ -178,6 +189,14 @@ export function triggerItems(agent, limit = 4) {
 
 /** What a `todo <KEY>` session is told: one task, end to end, or its blocker in the task file. */
 const taskLine = (key) => `- This run works ONLY ${key}, end to end: \`hq claim ${key}\`, read its task file and its tracker issue, do the work and move its status on evidence. Your own run keeps the inbox items, the redo items and every other task: leave them. Other tasks run in parallel sessions right now: claim a checkout before you use it (\`hq claim checkout:<dir>\`). It cannot move (a decision, a question, a person, an access): decide it yourself now when you are confident and the answer is clear from the code, the task and what already runs (built already -> close it as a duplicate; a question with a safe, reversible default -> take it, build it, write "decided by <you>: <what>, because <evidence>; to reverse: <how>"). Only what you cannot decide alone (money, a contract others built on, deleting data, a message to a real person, access between tenants, or a real toss-up) is left: write the exact blocker as \`stuck:\` in workspace/tasks/${key}.md (who owes what, since when) and ask that person where they read. A task left todo with no \`stuck:\` gets a new session later; a run that ends without touching ${key} is a miss.\n`;
+
+/** A backlog task's session checks first that the work is still owed: a backlog issue can be months old. */
+export function backlogLine(key) {
+  const i = get('SELECT state_type, plan FROM issues WHERE key = ?', key);
+  if (i?.state_type !== 'backlog') return '';
+  const p = i.plan ? JSON.parse(i.plan) : {};
+  return `- BACKLOG: no todo task was waiting, so ${key} is next by project and milestone (project: ${p.project?.name ?? 'none'}${p.milestone ? `; milestone: ${p.milestone.name}` : ''}). Before any code, check that it is still owed: built already or no longer true -> close it with that evidence. It depends on work that is not finished -> write \`stuck: waits for <KEY>, <why>\` and leave it in the backlog.\n`;
+}
 
 /** A task that answers a teammate's ask (`ask:` line): the session builds it to the test environment and answers in that thread. */
 export function askLine(key) {
@@ -213,7 +232,7 @@ export function composePrompt(cfg, agent, reason) {
     read('playbook/rules/workflow.md'),
     read('playbook/expectations.md'),
     procedure,
-    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
+    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id })}`,
     items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');

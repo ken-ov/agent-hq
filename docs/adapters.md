@@ -46,7 +46,7 @@ And enable it: `"adapters": { "discord": { "enabled": true, "channels": ["…"] 
 |---|---|---|
 | `person` | `id, name, handle, isBot` | names on the board, triage |
 | `message` | `id, channel, thread, author, authorName, text, mentions[], at, url, kind ('chat'\|'mail'), unread` | rules `mention`, `bug`, `mail` |
-| `issue` | `key, title, body, state, stateType, assignee, assigneeName, author, labels[], url, createdAt, updatedAt` | rules `triage`, `comment`; the brief |
+| `issue` | `key, title, body, state, stateType, assignee, assigneeName, author, labels[], url, createdAt, updatedAt, plan` | rules `triage`, `comment`; the brief; `plan` (optional: priority, project, milestone, blockedBy, parent) orders the backlog |
 | `comment` | `id, issueKey, author, authorName, body, at` | rule `comment` |
 | `alert` | `id, title, level, project, url, firstSeen, lastSeen, count, status ('open'\|'resolved')` | rule `alert` |
 
