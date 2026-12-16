@@ -26,7 +26,12 @@ export default defineRunner({
         const args = ['-p', '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), ...(agent.browser ? ['--chrome'] : []), '--settings', GUARD_SETTINGS,
           '--output-format', 'stream-json', '--verbose', ...(options.args ?? ['--permission-mode', 'acceptEdits'])];
         const trace = claudeStreamTrace();
-        const s = spawnWithPrompt(options.bin ?? 'claude', args, { prompt, env, cwd, onLine: (l) => { trace.line(l); onLine?.(l); } });
+        // A builder runs its subagents in the foreground: a headless session that ends its turn while a background subagent is still
+        // writing code exits and the subagent's work dies uncommitted (four builder sessions in 7 days on one deployment, 1.8 M tokens).
+        // With CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 an Agent call returns the subagent's report inline; parallel calls in one message
+        // still run side by side.
+        const fg = agent.kind === 'builder' ? { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {};
+        const s = spawnWithPrompt(options.bin ?? 'claude', args, { prompt, env: { ...env, ...fg }, cwd, onLine: (l) => { trace.line(l); onLine?.(l); } });
         return { ...s, done: s.done.then((r) => ({ ...r, trace: trace.done() })) };
       },
       /** One model call with no tools, no MCP servers, no saved session, in an empty folder: the outcome judge. */

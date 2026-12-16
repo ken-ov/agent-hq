@@ -87,6 +87,16 @@ test('claude-code runner: an agent with effort (the overseers) passes --effort; 
   assert.doesNotMatch(await argsOf({ id: 'developer', model: 'sonnet' }), /--effort/);
 });
 
+test('claude-code runner: a builder runs subagents in the foreground (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1); other agents keep background tasks', async () => {
+  const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
+  const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
+  const bin = join(mkdtempSync(join(tmpdir(), 'hq-fake-claude-')), 'claude');
+  writeFileSync(bin, '#!/bin/sh\necho "BG ${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset}"\n'); chmodSync(bin, 0o755);
+  const bgOf = async (agent) => { const lines = []; const s = RUNNERS['claude-code'].create({ bin }).start({ agent, prompt: 'x', env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '' }, cwd: tmpdir(), onLine: (l) => lines.push(l) }); await s.done; return lines.find((l) => l.startsWith('BG')) ?? ''; };
+  assert.equal(await bgOf({ id: 'developer', kind: 'builder', model: 'sonnet' }), 'BG 1');
+  assert.equal(await bgOf({ id: 'assistant', kind: 'assistant', model: 'sonnet' }), 'BG unset');
+});
+
 test('claude-code runner: an agent with browser: true starts with --chrome; one without does not', async () => {
   const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
   const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
