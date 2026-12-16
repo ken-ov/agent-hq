@@ -20,6 +20,9 @@ export const MIN_EVIDENCE = 15;
 // One audit per 3-hour slot, and a miss is closed by the fix itself, not by a redo item handed to another agent: redo items sat for
 // days, and tickets whose code was live on prod stayed open while the daily audit listed them.
 export const SLOT_HOURS = 3;
+export const BURN_MAX_HOURS = 96; // the token look-back covers a weekend and a missed slot
+/** Pure: where the TOKENS look-back starts: the last closed audit, so no session between two audits goes unseen; at least SLOT_HOURS, at most BURN_MAX_HOURS ago. */
+export const burnFrom = (closedIso, nowMs = Date.now()) => { const t = Date.parse(closedIso || ''); const near = nowMs - SLOT_HOURS * 36e5; return Number.isNaN(t) ? near : Math.max(nowMs - BURN_MAX_HOURS * 36e5, Math.min(near, t)); };
 export const BURN_NOOP_SHARE = 0.5; // an agent whose sessions in the window were mostly no-ops burns tokens for nothing
 export const LIVE_STATES = ['Verified in RC', 'Ready for Prod']; // default for config audit.liveStates: code may be live, ticket not done
 
@@ -134,21 +137,26 @@ export function auditSlot(d = new Date()) {
 export function stateOf(day = auditSlot()) {
   try { return existsSync(stateFile(day)) ? JSON.parse(readFileSync(stateFile(day), 'utf8')) : { rows: [], closed: null }; } catch { return { rows: [], closed: null }; }
 }
-/** The no-model gate: an audit is due once per 3-hour slot on a working day, until it is closed, and only when an agent ran since the last one. */
+/** When the last audit closed (ISO), '' when none did. */
+export function lastClosed() {
+  let last = '';
+  try { for (const f of readdirSync(ws('state', 'audit'))) { try { const c = JSON.parse(readFileSync(ws('state', 'audit', f), 'utf8')).closed; if (c && c > last) last = c; } catch { /* a broken file is no audit */ } } } catch { /* no audit yet */ }
+  return last;
+}
+/** The no-model gate: an audit is due at most once per 3-hour slot on a working day, until it is closed, and only when an agent ran since the last one. */
 export function due(d = new Date()) {
   if (d.getDay() < 1 || d.getDay() > 5 || stateOf(localSlot(d)).closed) return false;
   // Nothing ran since the last closed audit: nothing to audit, no session.
-  let last = '';
-  try { for (const f of readdirSync(ws('state', 'audit'))) { try { const c = JSON.parse(readFileSync(ws('state', 'audit', f), 'utf8')).closed; if (c && c > last) last = c; } catch { /* a broken file is no audit */ } } } catch { /* no audit yet */ }
+  const last = lastClosed();
   return !last || all("SELECT 1 FROM runs WHERE agent != 'auditor' AND result != 'idle' AND ended > ? LIMIT 1", last).length > 0;
 }
 
 /** Build today's rows from the store and the workspace, write the state and the sheet (kept verdicts stay, new rows are added). */
 export function start(cfg, { findings = [], d = new Date() } = {}) {
   const day = localSlot(d);
-  const since = new Date(d.getTime() - SLOT_HOURS * 36e5).toISOString();
+  const since = new Date(burnFrom(lastClosed(), d.getTime())).toISOString();
   const burn = Object.values(all("SELECT agent, result FROM runs WHERE agent != 'auditor' AND ended >= ?", since).reduce((m, r) => {
-    const b = (m[r.agent] ??= { agent: r.agent, sessions: 0, noop: 0, failed: 0, since: since.slice(11, 16) + 'Z' });
+    const b = (m[r.agent] ??= { agent: r.agent, sessions: 0, noop: 0, failed: 0, since: since.slice(0, 16) + 'Z' });
     b.sessions++; if (r.result === 'idle') b.noop++; if (r.result === 'failed') b.failed++; return m;
   }, {}));
   const owners = Object.values(cfg.owner?.ids ?? {});

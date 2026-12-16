@@ -138,6 +138,14 @@ test('a stuck issue that a started or done issue already covers by title is a ro
   assert.equal(row({ 'Q-1': found }, ''), '', 'twins are looked for when a task is stuck, not before');
 });
 
+test('the token look-back starts at the last closed audit: at least 3 h, at most 4 days, 3 h when there is none', async () => {
+  const { burnFrom } = await import('../src/core/audit.mjs'); const n = Date.parse('2026-12-17T01:30:00Z'); const h = 36e5;
+  assert.equal(burnFrom('2026-12-16T11:40:00Z', n), Date.parse('2026-12-16T11:40:00Z'));
+  assert.equal(burnFrom('2026-12-17T01:00:00Z', n), n - 3 * h);
+  assert.equal(burnFrom('2026-12-01T00:00:00Z', n), n - 96 * h);
+  assert.equal(burnFrom('', n), n - 3 * h);
+});
+
 test('every 3 hours: the slot of a time, a STATE row per maybe-live ticket, a TOKENS row per agent that ran, and a redo id or a missing commit does not close a miss', () => {
   assert.match(localSlot(new Date(2026, 2, 4, 11, 30)), /^2026-03-04T09$/);
   assert.match(localSlot(new Date(2026, 2, 4, 0, 5)), /^2026-03-04T00$/);
