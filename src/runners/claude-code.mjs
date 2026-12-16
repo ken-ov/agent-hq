@@ -31,7 +31,11 @@ export default defineRunner({
         // With CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 an Agent call returns the subagent's report inline; parallel calls in one message
         // still run side by side.
         const fg = agent.kind === 'builder' ? { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {};
-        const s = spawnWithPrompt(options.bin ?? 'claude', args, { prompt, env: { ...env, ...fg }, cwd, onLine: (l) => { trace.line(l); onLine?.(l); } });
+        // Token tuning only, set per agent: compactWindow = the context size (tokens) auto-compaction counts against, for long sessions
+        // that re-read a growing context every turn; cache5m = the 5 minute prompt cache (a write costs 1.25x input, the 1 hour one 2x),
+        // worth it only for agents that seldom wait over 5 minutes between turns (not a builder waiting on tests).
+        const tune = { ...(agent.compactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(agent.compactWindow) } : {}), ...(agent.cache5m ? { FORCE_PROMPT_CACHING_5M: '1' } : {}) };
+        const s = spawnWithPrompt(options.bin ?? 'claude', args, { prompt, env: { ...env, ...tune, ...fg }, cwd, onLine: (l) => { trace.line(l); onLine?.(l); } });
         return { ...s, done: s.done.then((r) => ({ ...r, trace: trace.done() })) };
       },
       /** One model call with no tools, no MCP servers, no saved session, in an empty folder: the outcome judge. */

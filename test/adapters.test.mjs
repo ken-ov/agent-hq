@@ -97,6 +97,16 @@ test('claude-code runner: a builder runs subagents in the foreground (CLAUDE_COD
   assert.equal(await bgOf({ id: 'assistant', kind: 'assistant', model: 'sonnet' }), 'BG unset');
 });
 
+test('claude-code runner: compactWindow and cache5m set the token env; an agent without them keeps the defaults', async () => {
+  const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
+  const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
+  const bin = join(mkdtempSync(join(tmpdir(), 'hq-fake-claude-')), 'claude');
+  writeFileSync(bin, '#!/bin/sh\necho "ENV ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${FORCE_PROMPT_CACHING_5M:-unset}"\n'); chmodSync(bin, 0o755);
+  const envOf = async (agent) => { const lines = []; const s = RUNNERS['claude-code'].create({ bin }).start({ agent, prompt: 'x', env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '', FORCE_PROMPT_CACHING_5M: '' }, cwd: tmpdir(), onLine: (l) => lines.push(l) }); await s.done; return lines.find((l) => l.startsWith('ENV')) ?? ''; };
+  assert.equal(await envOf({ id: 'auditor', model: 'opus', compactWindow: 200000, cache5m: true }), 'ENV 200000 1');
+  assert.equal(await envOf({ id: 'developer', kind: 'builder', model: 'sonnet' }), 'ENV unset unset');
+});
+
 test('claude-code runner: an agent with browser: true starts with --chrome; one without does not', async () => {
   const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
   const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
