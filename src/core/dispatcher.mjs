@@ -22,7 +22,7 @@ import { orderReverts } from './evolve.mjs';
 import { twins, unseenTwins, twinText } from './twins.mjs';
 import * as sess from './sessions.mjs';
 import { liveReport, idleNoBlocker } from './team-activity.mjs';
-import { backlogOrder } from './backlog.mjs';
+import { backlogOrder, lowTodo } from './backlog.mjs';
 import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
 import { probeMcp, MCP_EVERY_MIN } from './mcp-health.mjs';
 // A write to the sessions table never stops an agent.
@@ -105,6 +105,8 @@ export function reasonFor(cfg, agent, d = new Date()) {
 // the agent's hours and held by a usage limit like every job.
 // A task whose tracker issue is in the backlog waits until no other todo task is due, then goes in backlog.mjs order, and only while
 // fewer than backlogWip of the agent's tasks are in work (doing / review, not stuck): finish before starting. backlogWip 0 = never.
+// A todo task of a low project waits there too. A task left in `doing` with no PR, no blocker and no edit for repeatMin, that nobody
+// claims, was started and dropped: it gets a session before any new task.
 export const TASK_SESSIONS = { max: 2, repeatMin: 240, backlogWip: 3 };
 /** Pure: the task key of a `todo <KEY>` job, else null. */
 export const taskJob = (reason = '') => /^todo (\S+)/.exec(String(reason))?.[1] ?? null;
@@ -132,6 +134,10 @@ export function overStuck(agent, d = new Date()) {
   return Object.entries(since).map(([key, at]) => ({ key, days: Math.floor((now - Date.parse(at)) / 864e5) })).filter((o) => o.days >= STUCK_MAX_DAYS).sort((a, b) => b.days - a.days);
 }
 
+/** Pure: a task in `doing` that nobody moved for `min` minutes, with no PR and no blocker. */
+export const isDropped = (t, now = Date.now(), min = TASK_SESSIONS.repeatMin) => t.stage === 'doing' && !t.stuck && !t.parked
+  && !/\/pull\/\d+/.test([t.link, ...(t.done ?? [])].join(' ')) && now - t.mtime >= min * 60e3;
+
 export function todoKeys(agent, d = new Date()) {
   if (!agent.taskSessions) return [];
   const opt = { ...TASK_SESSIONS, ...(agent.taskSessions === true ? {} : agent.taskSessions) };
@@ -141,7 +147,7 @@ export function todoKeys(agent, d = new Date()) {
   const held = new Set(claims().filter((c) => !c.owner.startsWith(`${agent.id}@`)).map((c) => c.key));
   const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k)); // past the stuck cap: first in line, to be decided
   const issues = all('SELECT key, state_type, plan FROM issues').map((i) => ({ ...i, plan: i.plan ? JSON.parse(i.plan) : {} }));
-  const inBacklog = new Set(issues.filter((i) => i.state_type === 'backlog').map((i) => i.key));
+  const inBacklog = new Set(issues.filter((i) => i.state_type === 'backlog' || (opt.backlogWip > 0 && lowTodo(i.plan))).map((i) => i.key));
   const mine = tasks();
   const open = mine.filter((t) => t.stage === 'todo' && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
   const todo = open.filter((t) => !inBacklog.has(t.key)).map((t) => t.key);
@@ -153,7 +159,9 @@ export function todoKeys(agent, d = new Date()) {
   const free = opt.max - live.length;
   const first = dueTodo(capped, seen, { now: d.getTime(), busy: live, free, repeatMin: opt.repeatMin });
   const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: free - first.length, repeatMin: opt.repeatMin });
-  const ahead = [...first, ...second];
+  const dropped = mine.filter((t) => isDropped(t, d.getTime(), opt.repeatMin) && (!t.owner || t.owner === agent.id) && !held.has(t.key)).map((t) => t.key);
+  const resume = dueTodo(dropped, seen, { now: d.getTime(), busy: [...live, ...first, ...second], free: free - first.length - second.length, repeatMin: opt.repeatMin });
+  const ahead = [...first, ...second, ...resume];
   const plain = dueTodo(todo.filter((k) => !capped.includes(k) && !asked.includes(k)), seen, { now: d.getTime(), busy: [...live, ...ahead], free: free - ahead.length, repeatMin: opt.repeatMin });
   const taken = [...ahead, ...plain];
   const wip = mine.filter((t) => ['doing', 'review'].includes(t.stage) && !t.stuck && (!t.owner || t.owner === agent.id)).length;
@@ -198,6 +206,12 @@ export function backlogLine(key) {
   return `- BACKLOG: no todo task was waiting, so ${key} is next by project and milestone (project: ${p.project?.name ?? 'none'}${p.milestone ? `; milestone: ${p.milestone.name}` : ''}). Before any code, check that it is still owed: built already or no longer true -> close it with that evidence. It depends on work that is not finished -> write \`stuck: waits for <KEY>, <why>\` and leave it in the backlog.\n`;
 }
 
+/** A dropped task's session continues what is there. */
+export function resumeLine(key) {
+  const t = tasks().find((x) => x.key === key);
+  return t && isDropped(t) ? `- RESUME: an earlier session started ${key} and ended with no PR. Do not start over: find its branch and any uncommitted files in the checkout the task file names, and finish from there to a PR.\n` : '';
+}
+
 /** A task that answers a teammate's ask (`ask:` line): the session builds it to the test environment and answers in that thread. */
 export function askLine(key) {
   const ask = tasks().find((x) => x.key === key)?.ask;
@@ -232,7 +246,7 @@ export function composePrompt(cfg, agent, reason) {
     read('playbook/rules/workflow.md'),
     read('playbook/expectations.md'),
     procedure,
-    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
+    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + resumeLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id })}`,
     items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');

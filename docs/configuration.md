@@ -71,7 +71,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
                                            // beside the agent's own run and outside runner.maxSessions; a task waits repeatMin after its session. Off by default.
                                            // a task stuck for 7 days (its `stuck:` line; a `parked:` line stops the clock) goes first, as a run that must decide it.
                                            // no todo task due -> tasks whose issue is in the tracker's backlog, by project priority, then milestone, then
-                                           // issue priority, while fewer than `backlogWip` (3; 0 = never) of its tasks are in work.
+                                           // issue priority, while fewer than `backlogWip` (3; 0 = never) of its tasks are in work;
+                                           // a todo task of a low project waits there too. A `doing` task with no PR and no edit for repeatMin is resumed first.
       "teamNotes": { "fromHour": 9 },      // once per working day, while teammates' started tasks sit idle with no blocker named,
                                            // start with reason "team-notes KEY,..." to refresh their notes (teamActivity.notesDir)
       "model": "haiku",                    // overrides runner.model

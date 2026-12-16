@@ -357,7 +357,7 @@ test('no task stays stuck past 7 days: it goes first into the task sessions as a
   assert.deepEqual(todoKeys({ ...agent, taskSessions: { max: 2 } }, later), ['UC-1', 'UC-3']);
 });
 
-test('no todo task left: backlog tasks start by project, then milestone; a due todo goes first, a later milestone waits, work in progress caps it', () => {
+test('no todo task left: backlog tasks start by project, then milestone; a due todo goes first, the todo of a low project waits, a dropped task is resumed, work in progress caps it', () => {
   init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
   const task = (key, status = 'todo', body = '') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: backlogger\n${body}\n`);
   const sink = sinkFor('bl'); const move = { name: 'Move', priority: 2, order: 1, started: true };
@@ -368,7 +368,7 @@ test('no todo task left: backlog tasks start by project, then milestone; a due t
   issue('BL-4', { priority: 2, project: move, milestone: ms(1) }); issue('BL-5', { priority: 1, project: { name: 'Idea', priority: 1, order: 0 } });
   issue('BL-6', { priority: 1, project: move, milestone: ms(1), blockedBy: ['BL-3'] }); issue('BL-7', {}, 'unstarted');
   const agent = { id: 'backlogger', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 9 } };
-  assert.deepEqual(todoKeys(agent), ['BL-7', 'BL-4', 'BL-3', 'BL-5', 'BL-1']);
+  assert.deepEqual(todoKeys(agent), ['BL-7', 'BL-4', 'BL-3', 'BL-2', 'BL-5', 'BL-1'], 'a later milestone comes after the earlier one, it is not held');
   assert.deepEqual(todoKeys({ ...agent, taskSessions: { max: 1 } }), ['BL-7'], 'a due todo takes the slot');
   assert.deepEqual(todoKeys({ ...agent, taskSessions: { max: 9, backlogWip: 0 } }), ['BL-7'], 'backlogWip 0 keeps the backlog out');
   const cfg = { ...base, agents: [agent] };
@@ -376,7 +376,16 @@ test('no todo task left: backlog tasks start by project, then milestone; a due t
   assert.doesNotMatch(composePrompt(cfg, agent, 'todo BL-7'), /- BACKLOG: no todo/);
   issue('BL-3', { project: move, milestone: ms(1) }, 'completed'); issue('BL-4', { project: move, milestone: ms(1) }, 'completed'); issue('BL-6', { project: move, milestone: ms(1) }, 'completed');
   for (const k of ['BL-3', 'BL-4', 'BL-6', 'BL-7']) task(k, 'done');
-  assert.deepEqual(todoKeys(agent), ['BL-2', 'BL-5', 'BL-1'], 'the next milestone opens once the earlier one is closed');
+  assert.deepEqual(todoKeys(agent), ['BL-2', 'BL-5', 'BL-1'], 'closed ones are gone');
+  const low = { name: 'Low', priority: 4, order: 2, started: true };
+  task('BL-8'); task('BL-9'); issue('BL-8', { priority: 4, project: low }, 'unstarted'); issue('BL-9', { priority: 2, project: low }, 'unstarted');
+  assert.deepEqual(todoKeys(agent), ['BL-9', 'BL-2', 'BL-8', 'BL-5', 'BL-1'], "a low project's todo waits behind a high project's backlog, unless it is high itself");
+  task('BL-3', 'doing'); const later = new Date(Date.now() + 5 * 36e5);
+  assert.equal(todoKeys(agent).includes('BL-3'), false, 'just started: left alone');
+  assert.equal(todoKeys(agent, later)[0], 'BL-3', 'dropped in doing: resumed first');
+  task('BL-3', 'doing', 'link: https://github.com/o/r/pull/5');
+  assert.equal(todoKeys(agent, later).includes('BL-3'), false, 'a PR is open: not dropped');
+  for (const k of ['BL-8', 'BL-9']) task(k, 'done');
   for (const k of ['BL-3', 'BL-4', 'BL-6']) task(k, 'doing');
   assert.deepEqual(todoKeys(agent), [], 'three tasks in work: nothing new from the backlog');
   task('BL-3', 'doing', 'stuck: waits for the vendor');
