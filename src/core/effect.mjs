@@ -7,9 +7,10 @@
 import { spawnSync } from 'node:child_process';
 import { ROOT } from './config.mjs';
 import { all, get } from './store.mjs';
-import { pending } from './judge.mjs';
+import { pending, CAUSE_HELP } from './judge.mjs';
 
 const H = 36e5;
+export const RECENT_H = 48;
 const share = (n, d) => (d ? Math.round((1000 * n) / d) / 10 : null);
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 const localDay = (iso) => new Date(iso).toLocaleDateString('sv');
@@ -99,10 +100,11 @@ export function effect(cfg, { days = 7, now = Date.now() } = {}) {
     .map((r) => ({ ...r, worth: Boolean(r.worth), grounded: Boolean(r.grounded), evidence: (() => { try { return JSON.parse(r.evidence ?? '[]'); } catch { return []; } })() }));
   const rows = allRows.filter((r) => r.outcome && r.grounded);
   const byAgent = [...new Set(rows.map((r) => r.agent))].map((agent) => ({ agent, ...tally(rows.filter((r) => r.agent === agent)) })).sort((a, b) => b.tokens - a.tokens);
+  const recent = new Date(now - RECENT_H * H).toISOString();
   const misses = rows.filter((r) => r.outcome !== 'moved' || !r.worth);
   const causes = [...new Set(misses.map((r) => r.cause))].map((cause) => {
     const m = misses.filter((r) => r.cause === cause);
-    return { cause, n: m.length, tokens: m.reduce((s, r) => s + (r.tokens ?? 0), 0), minutes: m.reduce((s, r) => s + (r.minutes ?? 0), 0) };
+    return { cause, help: CAUSE_HELP[cause] ?? '', recent: m.filter((r) => r.ended >= recent).length, n: m.length, tokens: m.reduce((s, r) => s + (r.tokens ?? 0), 0), minutes: m.reduce((s, r) => s + (r.minutes ?? 0), 0) };
   }).sort((a, b) => b.tokens - a.tokens || b.n - a.n);
   const byDay = [];
   for (let i = days - 1; i >= 0; i--) { const day = localDay(new Date(now - i * 24 * H)); byDay.push({ day, ...tally(rows.filter((r) => localDay(r.ended) === day)) }); }
@@ -130,7 +132,7 @@ export function effectText(e) {
     `Effectiveness, last ${e.days} days, judged by a model (${t.sessions} sessions; ${e.pending} waiting, ${e.ungrounded} ungrounded, ${e.errors} errors)`,
     `moved ${t.moved} · partial ${t.partial} · no-op ${t.noop} · harm ${t.harm} · not worth it ${t.notWorth} · moved share ${t.movedShare ?? '-'}% · ${t.perMoved ? `${k(t.perMoved)} tokens per moved session` : 'nothing moved yet'}`,
     ...e.byAgent.map((r) => `- ${r.agent}: ${r.sessions} sessions, moved ${r.moved}, no-op ${r.noop}, not worth ${r.notWorth}, ${k(r.tokens)}`),
-    ...(e.causes.length ? ['Where the waste is:', ...e.causes.map((c) => `- ${c.cause}: ${c.n} sessions, ${k(c.tokens)} tokens, ${c.minutes} min`)] : []),
+    ...(e.causes.length ? ['Where the waste is:', ...e.causes.map((c) => `- ${c.cause}: ${c.n} sessions, ${k(c.tokens)} tokens, ${c.minutes} min, ${c.recent} in the last ${RECENT_H} h (${c.help})`)] : []),
     ...(e.fixes.length ? ['What to fix (the judge, newest first):', ...e.fixes.slice(0, 5).map((f) => `- ${f.agent}: ${f.fix}`)] : []),
     `Machine counts, last ${m.hours} h: ${m.sessions} sessions, ${m.idleChecks} idle gate checks, ${m.failed} failed, ${m.minutes} min, ${k(m.tokens)} tokens, ${m.tiny} under 4 min${m.tinyKinds ? ` (kinds: ${m.tinyKinds})` : ''}, oldest queued job ${m.backlogH} h`,
   ].join('\n');

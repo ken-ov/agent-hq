@@ -15,6 +15,17 @@ import { stopped } from './workspace.mjs';
 
 export const OUTCOMES = ['moved', 'partial', 'noop', 'harm'];
 export const CAUSES = ['none', 'waits-on-human', 'waits-on-system', 'nothing-to-do', 'rework', 'wrong-target', 'ran-out', 'broke-something', 'too-costly'];
+/** What each cause means, in plain words (the board's waste panel and `hq effect`). */
+export const CAUSE_HELP = {
+  'ran-out': 'stopped by the usage limit or its time limit before it finished',
+  'nothing-to-do': 'opened, read, and found no work: a script could have known that',
+  'waits-on-human': 'the next step was a person\'s (a decision, an approval, an answer)',
+  'waits-on-system': 'blocked by a deploy, CI, another PR or a gate',
+  'too-costly': 'it got a result, but for far more tokens than the result was worth',
+  rework: 'did again what an earlier session had already done',
+  'wrong-target': 'worked on the wrong thing',
+  'broke-something': 'left something worse than it found it',
+};
 export const SETTLE_MIN = 4; // a session this fresh may still be writing its run report
 export const DOSSIER_MAX = 12000;
 export const JUDGE_DEFAULTS = { enabled: true, model: 'sonnet', everyMin: 30, max: 8, hours: 48 };

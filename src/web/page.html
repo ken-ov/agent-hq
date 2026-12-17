@@ -183,7 +183,7 @@ td.mono{font:12px var(--mono);color:var(--ink);white-space:nowrap}
 .ef-day em{font-style:normal;font-size:11px;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums}.ef-day .none{flex:1;border-bottom:1px dashed var(--line)}
 .ef-dl{display:grid;grid-template-columns:repeat(var(--cols,7),minmax(0,1fr));gap:8px;font-size:11px;color:var(--faint);text-align:center;margin-top:6px;border-top:1px solid var(--line);padding-top:6px}
 .ef-cause{display:grid;grid-template-columns:130px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px;padding:7px 0;border-bottom:1px solid var(--line-2)}.ef-cause:last-child{border-bottom:0}
-.ef-cause .b{height:10px;border-radius:0 4px 4px 0;background:var(--gold);min-width:3px}.ef-cause span:last-child{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ef-cause .b{height:10px;border-radius:0 4px 4px 0;background:var(--gold);min-width:3px}.ef-cause>span:nth-of-type(2){font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}.ef-cause small{grid-column:1/-1;margin-top:-6px;font-size:12px;color:var(--muted)}
 .ef-note{font-size:12.5px;color:var(--muted);margin:10px 0 2px;line-height:1.5}
 .v-better{background:var(--green-bg);color:var(--green)}.v-worse{background:var(--red-bg);color:var(--red)}.v-mixed{background:var(--gold-bg);color:var(--gold)}
 /* agents flow */
@@ -571,7 +571,7 @@ function vEffect(s) {
   const dl = byDay.map((x) => `<span>${esc(String(x.day).slice(5))}</span>`).join('');
   const agents = (e.byAgent ?? []).map((r) => `<tr><td class="nm">${esc(r.agent)}</td><td class="bar">${efSeg(r)}</td><td class="n">${r.moved}/${r.sessions}</td><td class="n">${r.notWorth}</td><td class="n">${kTok(r.tokens)}</td><td class="n">${kTok(r.perMoved)}</td></tr>`).join('');
   const maxC = Math.max(1, ...(e.causes ?? []).map((c) => c.tokens));
-  const causes = (e.causes ?? []).map((c) => `<div class="ef-cause" title="${esc(`${c.n} sessions, ${c.minutes} min`)}"><span>${esc(String(c.cause).replace(/-/g, ' '))}</span><div><div class="b" style="width:${Math.max(2, Math.round(100 * c.tokens / maxC))}%"></div></div><span>${plural(c.n, 'session')} · ${kTok(c.tokens)}</span></div>`).join('');
+  const causes = (e.causes ?? []).map((c) => `<div class="ef-cause" title="${esc(`${c.n} sessions, ${c.minutes} min`)}"><span>${esc(String(c.cause).replace(/-/g, ' '))}</span><div><div class="b" style="width:${Math.max(2, Math.round(100 * c.tokens / maxC))}%"></div></div><span>${plural(c.n, 'session')} · ${kTok(c.tokens)}</span><small>${esc(c.help ?? '')} · ${c.recent ?? 0} in the last 48 h</small></div>`).join('');
   const outTag = (r) => `<span class="tag ${EF_TAG[r.outcome] ?? ''}">${esc(r.outcome === 'noop' ? 'no-op' : r.outcome)}${r.worth ? '' : ' · not worth it'}</span>`;
   const railOf = (r) => r.outcome === 'moved' ? (r.worth ? 'green' : 'gold') : r.outcome === 'partial' ? 'blue' : r.outcome === 'harm' ? 'red' : 'gold';
   const fixes = (e.fixes ?? []).map((r) => row({ id: `efx:${r.job}`, key: r.agent, title: r.fix, line: r.why, label: esc(String(r.cause).replace(/-/g, ' ')), labelCls: 'n', rail: railOf(r), right: `${outTag(r)}<span>${esc(ago(r.ended))}</span>`, more: `<div class="line"><b>Why:</b> ${esc(r.why)}</div><div class="links"><span>job #${esc(r.job)}</span></div>` }));

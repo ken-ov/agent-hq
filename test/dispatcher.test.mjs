@@ -417,3 +417,42 @@ test('hq log: a task session cannot end with its task started, no PR and no bloc
   task('stuck: the vendor owes the key'); assert.equal(end('partial').status, 0);
   task('link: https://github.com/o/r/pull/5'); assert.equal(end('done').status, 0);
 });
+
+test('a session the usage limit killed is continued after the reset; one that did nothing, or a runner that cannot resume, starts fresh', async () => {
+  const sql = await fresh();
+  const cfg = { ...base, agents: [{ id: 'nightly', every: 1 }] };
+  const started = [];
+  const make = (resumes, tools) => ({
+    resumes, limitReset: (out) => (/usage limit/.test(out) ? new Date(Date.now() + 36e5) : null),
+    start(o) { let end; const done = new Promise((r) => { end = r; }); started.push({ ...o, end: () => end({ code: 1, output: 'usage limit reached', trace: { sessionId: 'sess-1', tools, last: 'usage limit reached' } }) }); return { pid: 1, done, kill() {} }; },
+  });
+  const again = async (resumes, tools) => {
+    sql('DELETE FROM jobs'); kv('limit:until', null); started.length = 0;
+    const d = createDispatcher({ cfg, runner: make(resumes, tools) });
+    d.plan(); d.start(); started[0].end();
+    await new Promise((r) => setImmediate(r));
+    kv('limit:until', null); sql('UPDATE jobs SET not_before = ?', new Date(Date.now() - 1000).toISOString());
+    d.start();
+    return started[1];
+  };
+  const on = await again(true, { Bash: 2 });
+  assert.equal(on.resume, 'sess-1');
+  assert.match(on.prompt, /Continue the same run/);
+  const empty = await again(true, {});
+  assert.equal(empty.resume, null);
+  assert.match(empty.prompt, /Why now/);
+  assert.equal((await again(false, { Bash: 2 })).resume, null);
+  sql('DELETE FROM jobs'); kv('limit:until', null);
+});
+
+test('a task inside its post-deploy watch gets no session until the watch ends', async () => {
+  const sql = await fresh();
+  const agent = { id: 'watcher', taskSessions: { max: 9 } };
+  const p = join(HOME, 'workspace/tasks/WATCH-1.md');
+  const write = (until) => writeFileSync(p, `# WATCH-1 x\nstatus: todo\nowner: watcher\nwatch-until: ${until}\n`);
+  write(new Date(Date.now() + 36e5).toISOString());
+  assert.ok(!todoKeys(agent).includes('WATCH-1'));
+  write(new Date(Date.now() - 36e5).toISOString());
+  assert.ok(todoKeys(agent).includes('WATCH-1'));
+  const { rmSync } = await import('node:fs'); rmSync(p); sql('DELETE FROM jobs');
+});

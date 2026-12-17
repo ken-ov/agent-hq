@@ -1,6 +1,7 @@
 // Agent runners: what actually executes an agent session. The dispatcher only knows this contract:
 //
 //   defineRunner({ id, create(options) { return { start({ agent, prompt, env, cwd }) -> session } } })
+//   runner.resumes = true   optional: start({ resume: trace.sessionId }) continues a session the usage limit killed (src/core/resume.mjs)
 //   session = { pid, done: Promise<{ code, output, trace? }>, kill() }   trace: see trace.mjs (what the session really did)
 //   runner.ask({ system, input, model, env }) -> { text } | { error }   optional: one tool-less model call (the outcome judge)
 //   runner.limitReset(output) -> Date | null   // a usage-limit message in the output: stop starting sessions until then

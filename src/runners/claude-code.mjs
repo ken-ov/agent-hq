@@ -21,9 +21,10 @@ export default defineRunner({
   id: 'claude-code',
   create(options) {
     return {
+      resumes: true, // start({ resume }) continues that session id (src/core/resume.mjs)
       // stream-json: every tool call and the token use arrive as lines, so the trace sees the whole session, not a 64 KB tail.
-      start({ agent, prompt, env, cwd, onLine }) {
-        const args = ['-p', '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), ...(agent.browser ? ['--chrome'] : []), '--settings', GUARD_SETTINGS,
+      start({ agent, prompt, env, cwd, onLine, resume }) {
+        const args = ['-p', ...(resume ? ['--resume', resume] : []), '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), ...(agent.browser ? ['--chrome'] : []), '--settings', GUARD_SETTINGS,
           '--output-format', 'stream-json', '--verbose', ...(options.args ?? ['--permission-mode', 'acceptEdits'])];
         const trace = claudeStreamTrace();
         // A builder runs its subagents in the foreground: a headless session that ends its turn while a background subagent is still

@@ -15,10 +15,11 @@ import { all, get, run, kv } from './store.mjs';
 import { derive, waitingThreads } from './inbox.mjs';
 import { sourceOk, sourceFailed, releaseOwner, claims } from './board.mjs';
 import { brief } from './brief.mjs';
-import { unfinished, stopped, redoItems, logRun, tasks } from './workspace.mjs';
+import { unfinished, watching, stopped, redoItems, logRun, tasks } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
 import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
+import { resumable, resumePrompt } from './resume.mjs';
 import { twins, unseenTwins, twinText } from './twins.mjs';
 import * as sess from './sessions.mjs';
 import { liveReport, idleNoBlocker } from './team-activity.mjs';
@@ -147,7 +148,7 @@ export function todoKeys(agent, d = new Date()) {
   const issues = all('SELECT key, state_type, plan FROM issues').map((i) => ({ ...i, plan: i.plan ? JSON.parse(i.plan) : {} }));
   const inBacklog = new Set(issues.filter((i) => i.state_type === 'backlog' || (opt.backlogWip > 0 && lowTodo(i.plan))).map((i) => i.key));
   const mine = tasks();
-  const open = mine.filter((t) => t.stage === 'todo' && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
+  const open = mine.filter((t) => t.stage === 'todo' && !watching(t, d.getTime()) && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
   const todo = open.filter((t) => !inBacklog.has(t.key)).map((t) => t.key);
   // A teammate waits on a task with an `ask:` line: it goes right after the capped keys. Filed and left in the plain todo order,
   // such asks were built only when the owner pushed (seen live: twice in ten days).
@@ -159,7 +160,7 @@ export function todoKeys(agent, d = new Date()) {
   const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: free - first.length, repeatMin: opt.repeatMin });
   const sessions = (k) => rows.filter((r) => taskJob(r.reason) === k).length;
   const quiet = (t) => (seen[t.key] ? d.getTime() - Date.parse(seen[t.key]) >= (sessions(t.key) >= opt.resumeTries ? opt.repeatMin : opt.resumeMin) * 60e3 : d.getTime() - t.mtime >= opt.repeatMin * 60e3);
-  const resume = mine.filter((t) => unfinished(t) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && ![...live, ...first, ...second].includes(t.key) && quiet(t))
+  const resume = mine.filter((t) => unfinished(t) && !watching(t, d.getTime()) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && ![...live, ...first, ...second].includes(t.key) && quiet(t))
     .map((t) => t.key).slice(0, Math.max(0, free - first.length - second.length));
   const ahead = [...first, ...second, ...resume];
   const plain = dueTodo(todo.filter((k) => !capped.includes(k) && !asked.includes(k)), seen, { now: d.getTime(), busy: [...live, ...ahead], free: free - ahead.length, repeatMin: opt.repeatMin });
@@ -319,7 +320,9 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     const reset = runner.limitReset(said);
     if (reset) {
       kv('limit:until', reset.toISOString());
-      run("UPDATE jobs SET status = 'queued', not_before = ?, pid = NULL WHERE id = ?", reset.toISOString(), job.id);
+      // The trace stays on the job: its session is continued after the reset (resume.mjs). A stretch that did nothing keeps the earlier one.
+      const kept = Object.keys(trace?.tools ?? {}).length ? JSON.stringify(trace) : null;
+      run("UPDATE jobs SET status = 'queued', not_before = ?, pid = NULL, trace = coalesce(?, trace) WHERE id = ?", reset.toISOString(), kept, job.id);
       safe(() => sess.requeued(sid, { job: job.id, agent: agent.id, reason: job.reason, notBefore: reset.toISOString(), why: 'usage limit' }));
       log(`usage limit: ${agent.id} requeued until ${reset.toISOString()}`);
       return;
@@ -370,9 +373,10 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       if (!run("UPDATE jobs SET status = 'running', started = ?, pid = NULL WHERE id = ? AND status = 'queued'", startedAt, job.id).changes) continue;
       let sid = null; let session;
       try {
-        const prompt = composePrompt(cfg, agent, job.reason);
+        const resume = runner.resumes ? resumable(job) : null;
+        const prompt = resume ? resumePrompt(job.reason) : composePrompt(cfg, agent, job.reason);
         sid = safe(() => sess.started({ job: job.id, agent: agent.id, reason: job.reason, prompt, startedAt })) ?? null;
-        session = runner.start({ agent, prompt, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME, ...(taskJob(job.reason) ? { HQ_TASK: taskJob(job.reason) } : {}) }, onLine: sid ? (l) => safe(() => sess.append(sid, l)) : undefined });
+        session = runner.start({ agent, prompt, resume, cwd: agent.cwd ? resolve(HOME, agent.cwd) : cwd, env: { HQ_AGENT: agent.id, HQ_JOB: String(job.id), HQ_HOME: HOME, ...(taskJob(job.reason) ? { HQ_TASK: taskJob(job.reason) } : {}) }, onLine: sid ? (l) => safe(() => sess.append(sid, l)) : undefined });
       } catch (e) {
         // A job that cannot start (no prompt file, the runner is not installed) fails alone and says why; it used to throw out of
         // the loop, so every tick stopped at the same job and nothing behind it ever started.
