@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Release train: the announcement, the working day before the train, also lists what is merged to the integration branch but not live on production, per owner, checked against the production code instead of task status.
 - Usage limit: a killed session is continued after the reset (`claude --resume`, same context and checkout) instead of started over, when it did something and the reset is under 12 h old. A runner opts in with `resumes: true` (`src/core/resume.mjs`).
 - Task sessions: a task with `watch-until: <ISO time>` in the future gets no session before its post-deploy watch ends.
 - Effectiveness: every waste cause says what it means in plain words and how many of its sessions are from the last 48 h, so a cause already fixed is told from one that still runs.

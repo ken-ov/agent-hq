@@ -34,6 +34,10 @@ watch window that catches a bad release before users report it. Only what is pro
 5. **Smoke.** After the deploy finishes, run the team's smoke command against production. A failure → roll back by the written
    plan at once, report it to the owner, `hq redo add --to developer "<what failed>"`.
 6. **Announce (the working day before the train; the train's ONLY chat message, FN 2026-12-09).** `hq post --channel <release channel> --key release:<date> --train <date> -`, top-level, with the count, a one-line summary and the train's view link.
+   The same message lists what is merged to the integration branch but not live on production and not on this train's release branch, one line per owner:
+   first what looks forgotten (merged over 14 days ago, its task already done, or only partly on production), then the newer ones. Read the production
+   code, not the task's status or a commit of the same name: a commit is live when the production branch holds it, a cherry-pick of it, or all of its lines.
+   A repo that deploys from a release tag is read at its latest tag. Leave out held tasks and work marked `rc-only: <why>` in its task file.
    The gate refuses any other release-train post: a thread reply, another key, or another day. Every other notice (cutoff, missing PR, not shipped, watch or
    day-after findings) is a line in the report only: the train never comments on a task on its own (the guard refuses it), except the QA handoff "Live on prod in <release> … Ready for QA" on a shipped task. Every release-schedule post is queued in the
    owner's outbox, never sent by an agent: the owner sends it (`hq outbox send <id>`) or drops it. A queued post is done for this run: do not retry.
