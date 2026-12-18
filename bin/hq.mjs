@@ -50,7 +50,8 @@ Effectiveness (a separate model judges each finished session on its outcome)
   hq answered [--dry]             a small model reads the conversations behind open and unsure asks; closes what no longer waits on you
   hq effect [--days 7] [--json]   moved share, tokens per moved session, by agent, where the waste goes, what to fix
   hq evolve [--check] [--tried "<fix>"] [--json]   the self-improvement queue: reverts due, open fixes, measured changes
-  hq audit census | close | status | due   the auditor's rows for today (no model), and the gate that closes only when each has a verdict
+  hq audit census | close [--partial] | status | due   the auditor's rows for today (no model), and the gate that closes only when each has a verdict
+                                  (--partial, past the time box: keeps every ruled row; the unreached rows stay ? and carry to the next census)
                                   (--check exits 0 only when there is work: the evolve agent's gate)
 `;
 
@@ -332,19 +333,32 @@ const commands = {
     const au = await import('../src/core/audit.mjs');
     const sub = f._[0];
     if (sub === 'due') process.exit(au.due() ? 0 : 1);
+    // A dispatched session's time box (src/core/audit.mjs sessionBox): past it the session stops ruling and keeps what it ruled.
+    const boxLine = (b) => `TIME BOX: ${b.over ? `OVER (${b.why})` : `${b.left} min left, until ${b.deadline.slice(11, 16)}Z`}: past it stop ruling, run \`hq audit close --partial\` and log --result partial (unreached rows stay ?, never ok, and carry to the next census)`;
     if (sub === 'census') {
       const { attention } = await import('../src/core/health.mjs');
       const cfg = loadConfig();
-      const r = au.start(cfg, { findings: attention(cfg) });
-      return print([`AUDIT ${r.day}: ${r.rows.length} row(s), sheet ${r.sheet}`, ...r.rows.map((x) => `${x.id} — ${x.facts}`)].join('\n'));
+      const box = au.sessionBox(cfg);
+      const r = au.start(cfg, { findings: attention(cfg), box });
+      const carried = r.rows.filter((x) => x.carried);
+      return print([`AUDIT ${r.day}: ${r.rows.length} row(s)${carried.length ? ` (${carried.length} carried from ${carried[0].carried}, first)` : ''}, sheet ${r.sheet}`,
+        ...(box ? [boxLine(box)] : []), ...r.rows.map((x) => `${x.id} — ${x.facts}`)].join('\n'));
+    }
+    if (sub === 'close' && f.partial) {
+      const r = au.closePartial();
+      if (!r.kept) die([`audit: ${r.bad.length} ruled row(s) would not pass close; fix them, the partial close keeps only valid rulings:`, ...r.bad.map((l) => `  ${l.id}: ${l.why}`)].join('\n'));
+      return print(`audit ${r.day} partial: ${r.ruled} of ${r.rows} row(s) ruled and kept; ${r.unreached.length} unreached row(s) stay ? and carry to the next census: ${r.unreached.join(', ') || 'none'}`);
     }
     if (sub === 'close') {
       const r = au.close();
       if (!r.closed) die([`audit: ${r.left.length} row(s) keep the audit open:`, ...r.left.map((l) => `  ${l.id}: ${l.why}`)].join('\n'));
       return print(`audit closed: ${r.counts.rows} row(s), ${r.counts.ok} ok, ${r.counts.miss} miss, ${r.counts.stale} stale`);
     }
-    if (sub === 'status') { const st = au.stateOf(); return print(st.closed ? `closed ${st.closed}` : st.rows.length ? 'open' : 'none'); }
-    die('usage: hq audit census | close | status | due');
+    if (sub === 'status') {
+      const st = au.stateOf(); const box = st.closed ? null : au.sessionBox(loadConfig());
+      return print([st.closed ? `closed ${st.closed}` : st.rows.length ? 'open' : 'none', ...(box ? [boxLine(box)] : [])].join('\n'));
+    }
+    die('usage: hq audit census | close [--partial] | status | due');
   },
   async evolve() {
     const ev = await import('../src/core/evolve.mjs');

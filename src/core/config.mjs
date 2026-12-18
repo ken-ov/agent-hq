@@ -103,3 +103,5 @@ export function people(cfg = loadConfig()) {
 export const isOwner = (cfg, source, id) => Boolean(id) && cfg.owner.ids?.[source] === id;
 /** Is this external id a teammate (not the owner)? */
 export const isTeammate = (cfg, source, id) => Boolean(id) && Object.values(cfg.team).some((p) => p.ids?.[source] === id);
+/** The minutes a session of this agent runs before the dispatcher kills it. */
+export const sessionLimitMin = (cfg, agentId) => cfg.agents.find((a) => a.id === agentId)?.timeoutMin ?? cfg.runner.timeoutMin ?? 60;

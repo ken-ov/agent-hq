@@ -10,7 +10,7 @@
 import { execSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { ROOT, HOME } from './config.mjs';
+import { ROOT, HOME, sessionLimitMin } from './config.mjs';
 import { all, get, run, kv } from './store.mjs';
 import { derive, waitingThreads } from './inbox.mjs';
 import { sourceOk, sourceFailed, releaseOwner, claims } from './board.mjs';
@@ -389,7 +389,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       }
       if (sid) safe(() => sess.upsertSession({ id: sid, pid: session.pid ?? null }));
       run('UPDATE jobs SET pid = ? WHERE id = ?', session.pid ?? null, job.id);
-      const timer = setTimeout(() => { log(`timeout: killing ${agent.id}`); if (sid) killedBy.add(sid); session.kill(); }, (agent.timeoutMin ?? cfg.runner.timeoutMin ?? 60) * 60e3);
+      const timer = setTimeout(() => { log(`timeout: killing ${agent.id}`); if (sid) killedBy.add(sid); session.kill(); }, sessionLimitMin(cfg, agent.id) * 60e3);
       timer.unref?.();
       sessions.set(job.id, { session, timer });
       session.done.then((r) => finish({ ...job, started: startedAt }, agent, r, sid));
@@ -409,7 +409,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     for (const j of all("SELECT * FROM jobs WHERE status = 'running'")) {
       if (sessions.has(j.id)) continue;
       const age = Date.now() - Date.parse(j.started);
-      const limitMin = (cfg.agents.find((a) => a.id === j.agent)?.timeoutMin ?? cfg.runner.timeoutMin ?? 60) + 5;
+      const limitMin = sessionLimitMin(cfg, j.agent) + 5;
       if (age < limitMin * 60e3 && (j.pid ? alive(j.pid) : age < 60e3)) continue; // no pid yet = being started right now
       const logged = loggedRun(j);
       if (!run(`UPDATE jobs SET status = ?, ended = ?, pid = NULL WHERE id = ? AND status = 'running'`, logged ? 'done' : 'queued', logged ? nowIso() : null, j.id).changes) continue;

@@ -1,10 +1,10 @@
 import { HOME } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { census, verdicts, open, start, close, stateOf, due, localDay, localSlot, auditSlot, isAgentCode } from '../src/core/audit.mjs';
+import { census, verdicts, open, start, close, stateOf, due, localDay, localSlot, auditSlot, isAgentCode, SLOT_HOURS } from '../src/core/audit.mjs';
 import { twins, unseenTwins } from '../src/core/twins.mjs';
 import { loadConfig, validate } from '../src/core/config.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
@@ -173,4 +173,82 @@ test('the leak fix must change agent code: a commit touching only playbooks or t
   assert.equal(why('K-1 done; leak: dispatcher fixed b1b2c3d'), '');
   assert.equal(why('K-1 done; leak: builder fixed c1c2c3d'), '');
   assert.ok(isAgentCode('src/core/gates.mjs') && !isAgentCode('playbook/agents/auditor.md') && !isAgentCode('test/audit.test.mjs'));
+});
+
+test('the time box ends WRAP_MIN before the session limit, is over by time or by tokens, and is none when the start is unknown', async () => {
+  const { timeBox } = await import('../src/core/audit.mjs');
+  const at = (iso, tokens = null) => timeBox({ startedAt: '2026-03-04T10:30:24Z', timeoutMin: 150, nowMs: Date.parse(iso), tokens });
+  const box = at('2026-03-04T12:00:00Z');
+  assert.deepEqual([box.deadline, box.left, box.over], ['2026-03-04T12:40:24.000Z', 40, false]);
+  const late = at('2026-03-04T12:45:00Z');
+  assert.equal(late.over, true);
+  assert.match(late.why, /^time:/);
+  const heavy = at('2026-03-04T11:00:00Z', 7.6e6);
+  assert.equal(heavy.over, true);
+  assert.match(heavy.why, /^tokens:/);
+  assert.equal(timeBox({ startedAt: null, timeoutMin: 150 }), null);
+});
+
+test('a partial close keeps only rulings that would pass close, and names the rows it did not reach', async () => {
+  const { partial } = await import('../src/core/audit.mjs');
+  const rows = [{ id: 'A' }, { id: 'B' }, { id: 'C' }];
+  const a = '- A | ok | checked A today: falsify x -> y | ';
+  assert.deepEqual(partial(rows, verdicts(`${a}\n- B | miss | checked B today: falsify z -> w | \n- C | ? | | `)).bad.map((b) => b.id), ['B'], 'a miss with no action is not kept');
+  assert.deepEqual(partial(rows, verdicts(`${a}\n- C | ? | | `)), { bad: [], unreached: ['B', 'C'], ruled: 1 });
+});
+
+test('the next census lists the rows an unclosed audit did not reach first, as they are today; a closed audit carries nothing', async () => {
+  const { carried } = await import('../src/core/audit.mjs');
+  const rows = ['A', 'B', 'C'].map((id) => ({ id, kind: 'WORK', facts: id.toLowerCase() }));
+  const today = [{ id: 'D', kind: 'WORK', facts: 'd' }, { id: 'C', kind: 'WORK', facts: 'c2' }];
+  const next = carried({ day: '2026-03-04T06', rows, closed: null }, verdicts('- A | ok | checked A today: falsify x -> y | '), today);
+  assert.deepEqual(next.map((r) => [r.id, r.facts, r.carried]), [['B', 'b', '2026-03-04T06'], ['C', 'c2', '2026-03-04T06'], ['D', 'd', undefined]]);
+  assert.deepEqual(carried({ day: '2026-03-04T06', rows, closed: '2026-03-04T09:00:00Z' }, {}, today), today);
+});
+
+test('the time box of a dispatched session: its job start in the store and the limit the dispatcher kills it at', async () => {
+  const { sessionBox } = await import('../src/core/audit.mjs');
+  const cfg = loadConfig();
+  const started = '2026-03-04T10:00:00.000Z';
+  const job = String(run("INSERT INTO jobs (agent, reason, status, created, started) VALUES ('triage', 'cadence', 'done', ?, ?)", started, started).lastInsertRowid);
+  const nowMs = Date.parse('2026-03-04T10:30:00Z');
+  assert.equal(sessionBox(cfg, job, nowMs)?.deadline, '2026-03-04T10:40:00.000Z'); // runner.timeoutMin 60, less WRAP_MIN 20
+  assert.equal(sessionBox({ ...cfg, agents: [{ id: 'triage', timeoutMin: 150 }] }, job, nowMs)?.deadline, '2026-03-04T12:10:00.000Z');
+  assert.equal(sessionBox(cfg, undefined, nowMs), null, 'not a dispatched session: no limit to keep');
+  assert.equal(sessionBox(cfg, '999999', nowMs), null);
+});
+
+test('hq audit close --partial keeps the rulings, the next census lists the unreached rows first, and a dispatched session sees its time box', () => {
+  // A home whose audit history starts here: the previous slot has an audit with one row ruled and the others not reached.
+  for (const dir of ['state/audit', 'audits']) rmSync(join(HOME, 'workspace', dir), { recursive: true, force: true });
+  const prev = start(loadConfig(), { d: new Date(Date.now() - SLOT_HOURS * 36e5) });
+  const ids = prev.rows.map((r) => r.id);
+  const sheet = join(HOME, 'workspace/audits', `${prev.day}.md`);
+  const rule = (second) => writeFileSync(sheet, readFileSync(sheet, 'utf8').replace(/^- (\S+) \| .*$/gm, (line, id) => (id === ids[0] ? `- ${id} | ok | read the source today and it is where it should be | ` : id === ids[1] ? second : `- ${id} | ? | | `)));
+  const hq = (env, ...a) => spawnSync(process.execPath, ['--no-warnings', join(import.meta.dirname, '../bin/hq.mjs'), ...a], { encoding: 'utf8', env: { ...process.env, HQ_HOME: HOME, HQ_JOB: undefined, HQ_TASK: undefined, ...env } });
+
+  rule(`- ${ids[1]} | miss | checked it today and it never ran | `);
+  const refused = hq({}, 'audit', 'close', '--partial');
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.ok(refused.stderr.includes(`${ids[1]}: a miss with no action`), refused.stderr);
+  rule(`- ${ids[1]} | ? | | `);
+  const kept = hq({}, 'audit', 'close', '--partial');
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.ok(kept.stdout.includes(`1 of ${ids.length} row(s) ruled and kept; ${ids.length - 1} unreached row(s) stay ? and carry to the next census: ${ids.slice(1).join(', ')}`), kept.stdout);
+  assert.deepEqual([stateOf(prev.day).closed, stateOf(prev.day).partial?.unreached], [null, ids.slice(1)]);
+  assert.equal(hq({}, 'log', '--agent', 'auditor', '--result', 'done').status, 1, 'a partial audit is not closed');
+  const logged = hq({}, 'log', '--agent', 'auditor', '--result', 'partial', '--summary', 'out of time');
+  assert.equal(logged.status, 0, logged.stderr);
+
+  const startedAt = new Date(Date.now() - 10 * 60e3).toISOString();
+  const job = String(run("INSERT INTO jobs (agent, reason, status, created, started) VALUES ('auditor', 'cadence', 'done', ?, ?)", startedAt, startedAt).lastInsertRowid);
+  const c = hq({ HQ_JOB: job }, 'audit', 'census');
+  assert.equal(c.status, 0, c.stderr);
+  const [head, box, first] = c.stdout.split('\n');
+  assert.ok(head.includes(`(${ids.length - 1} carried from ${prev.day}, first)`), head);
+  assert.match(box, /^TIME BOX: \d+ min left, until \d\d:\d\dZ: past it stop ruling, run `hq audit close --partial`/);
+  assert.ok(first.startsWith(`${ids[1]} — carried from ${prev.day} (unreached there): `), first);
+  assert.equal(stateOf(localSlot()).deadline, new Date(Date.parse(startedAt) + 40 * 60e3).toISOString()); // runner.timeoutMin 60, less WRAP_MIN 20
+  assert.match(hq({ HQ_JOB: job }, 'audit', 'status').stdout, /^open\nTIME BOX: \d+ min left/);
+  assert.equal(hq({}, 'audit', 'status').stdout.trim(), 'open', 'no session, no box');
 });

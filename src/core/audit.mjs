@@ -9,7 +9,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statfsSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
-import { all } from './store.mjs';
+import { all, get } from './store.mjs';
+import { sessionLimitMin } from './config.mjs';
 import { redoItems, tasks as taskFiles, ws } from './workspace.mjs';
 import { twins, unseenTwins } from './twins.mjs';
 
@@ -125,7 +126,8 @@ const filesOf = ({ sha }) => { try { return execFileSync('git', ['-C', ws(), 'sh
 const shaOk = (sha) => { try { execFileSync('git', ['-C', ws(), 'cat-file', '-e', `${sha}^{commit}`], { stdio: 'ignore' }); return true; } catch { return false; } };
 const stateFile = (day) => ws('state', 'audit', `${day}.json`);
 const sheetFile = (day) => ws('audits', `${day}.md`);
-/** The stored audit of a day: { day, at, rows, closed }, or no rows when none was started. */
+const sheetOf = (day) => (existsSync(sheetFile(day)) ? readFileSync(sheetFile(day), 'utf8') : '');
+/** The stored audit of a day: { day, at, rows, closed, deadline, partial? }, or no rows when none was started. */
 /**
  * The audit a run opened: the slot of `d`, or the previous slot when `d`'s slot has no census yet. A run that starts 30 min before
  * a slot boundary and works past it still closes its own audit (FN audit 2026-12-10T09: close looked for a census that never existed).
@@ -151,8 +153,21 @@ export function due(d = new Date()) {
   return !last || all("SELECT 1 FROM runs WHERE agent != 'auditor' AND result != 'idle' AND ended > ? LIMIT 1", last).length > 0;
 }
 
+/** The latest audit before `slot` that has rows, or null. */
+function prevAudit(slot) {
+  let files = [];
+  try { files = readdirSync(ws('state', 'audit')); } catch { return null; } // no audit yet
+  return files.filter((f) => /^\d{4}-\d{2}-\d{2}T\d{2}\.json$/.test(f) && f.slice(0, 13) < slot).map((f) => f.slice(0, 13)).sort().reverse().find((x) => stateOf(x).rows.length) ?? null;
+}
+/** The census rows of `day` with the rows the audit before it left without a verdict put first, their facts saying so. */
+function withCarried(day, rows) {
+  const before = prevAudit(day);
+  if (!before) return rows;
+  return carried(stateOf(before), verdicts(sheetOf(before)), rows).map((r) => (r.carried ? { ...r, facts: `carried from ${r.carried} (unreached there): ${r.facts}` } : r));
+}
+
 /** Build today's rows from the store and the workspace, write the state and the sheet (kept verdicts stay, new rows are added). */
-export function start(cfg, { findings = [], d = new Date() } = {}) {
+export function start(cfg, { findings = [], d = new Date(), box = null } = {}) {
   const day = localSlot(d);
   const since = new Date(burnFrom(lastClosed(), d.getTime())).toISOString();
   const burn = Object.values(all("SELECT agent, result FROM runs WHERE agent != 'auditor' AND ended >= ?", since).reduce((m, r) => {
@@ -165,13 +180,15 @@ export function start(cfg, { findings = [], d = new Date() } = {}) {
   const files = taskFiles(); const every = all("SELECT key, title, state, state_type FROM issues WHERE state_type IS NOT 'canceled'");
   const textOf = (k) => { try { return readFileSync(ws('tasks', `${k}.md`), 'utf8'); } catch { return ''; } };
   const twinsOf = Object.fromEntries(issues.map((i) => [i.key, unseenTwins(i.key, textOf(i.key), twins(i.key, every))]));
-  const rows = census({
+  const rows = withCarried(day, census({
     issues, twinsOf, tasks: files, runs: all('SELECT agent, result, ended, file FROM runs ORDER BY ended'), redo: redoItems().filter((r) => r.status === 'open'),
     agents: cfg.agents ?? [], liveStates: cfg.audit?.liveStates ?? LIVE_STATES, burn, queued: all("SELECT id, agent, reason, created FROM jobs WHERE status = 'queued' ORDER BY id"), findings, diskFreeGb: free, nowMs: d.getTime(),
-  });
+  }));
   mkdirSync(dirname(stateFile(day)), { recursive: true }); mkdirSync(dirname(sheetFile(day)), { recursive: true });
-  writeFileSync(stateFile(day), `${JSON.stringify({ day, at: stateOf(day).at ?? d.toISOString(), rows, closed: null }, null, 1)}\n`);
-  const sheet = existsSync(sheetFile(day)) ? readFileSync(sheetFile(day), 'utf8') : `# Audit ${day}\n\nOne line per row: \`- <id> | ok|miss|stale | <what you checked and what it showed> | <action for a miss>\`\n\n## Verdicts\n`;
+  const prev = stateOf(day);
+  writeFileSync(stateFile(day), `${JSON.stringify({ day, at: prev.at ?? d.toISOString(), rows, closed: null, deadline: prev.deadline ?? box?.deadline ?? null }, null, 1)}\n`);
+  const boxNote = box ? `Time box: rule until ${box.deadline.slice(11, 16)}Z; past it \`hq audit close --partial\` keeps the rulings and the unreached rows carry to the next census.\n` : '';
+  const sheet = existsSync(sheetFile(day)) ? readFileSync(sheetFile(day), 'utf8') : `# Audit ${day}\n\nOne line per row: \`- <id> | ok|miss|stale | <what you checked and what it showed> | <action for a miss>\`\n${boxNote}\n## Verdicts\n`;
   const have = new Set([...sheet.matchAll(/^- (\S+) \|/gm)].map((m) => m[1]));
   const add = rows.filter((r) => !have.has(r.id)).map((r) => `- ${r.id} | ? | | `);
   writeFileSync(sheetFile(day), `${sheet.replace(/\n*$/, '\n')}${add.length ? `${add.join('\n')}\n` : ''}`);
@@ -182,11 +199,62 @@ export function start(cfg, { findings = [], d = new Date() } = {}) {
 export function close(d = new Date()) {
   const day = auditSlot(d); const st = stateOf(day);
   if (!st.rows.length) return { closed: false, left: [{ id: '-', why: `no census for ${day}: run \`hq audit census\` first` }] };
-  const v = verdicts(existsSync(sheetFile(day)) ? readFileSync(sheetFile(day), 'utf8') : '');
+  const v = verdicts(sheetOf(day));
   const left = open(st.rows, v, { shaOk, filesOf });
   if (left.length) return { closed: false, left, rows: st.rows.length };
   const n = (x) => st.rows.filter((r) => v[r.id].verdict === x).length;
   const counts = { rows: st.rows.length, ok: n('ok'), miss: n('miss'), stale: n('stale') };
   writeFileSync(stateFile(day), `${JSON.stringify({ ...st, closed: d.toISOString(), ...counts }, null, 1)}\n`);
   return { closed: true, left: [], counts };
+}
+
+/**
+ * Past the time box: keep every ruled row as written and mark the audit partial. `closed` stays null, the unreached rows stay `?`
+ * and the next census carries them. Refused while a ruled row would not pass close: only valid rulings are kept.
+ */
+export function closePartial(d = new Date()) {
+  const day = auditSlot(d); const st = stateOf(day);
+  if (!st.rows.length) return { kept: false, day, bad: [{ id: '-', why: `no census for ${day}: run \`hq audit census\` first` }] };
+  const p = partial(st.rows, verdicts(sheetOf(day)), { shaOk, filesOf });
+  if (!p.bad.length) writeFileSync(stateFile(day), `${JSON.stringify({ ...st, partial: { at: d.toISOString(), ruled: p.ruled, unreached: p.unreached } }, null, 1)}\n`);
+  return { kept: !p.bad.length, day, rows: st.rows.length, ...p };
+}
+
+/**
+ * The time box of the session this command runs in: its job's start in the store (HQ_JOB, set by the dispatcher) and the limit the
+ * dispatcher kills it at. null outside a dispatched session: an interactive audit has no limit to keep. No token box here: the store
+ * has a session's tokens only once it has ended.
+ */
+export function sessionBox(cfg, job = process.env.HQ_JOB, nowMs = Date.now()) {
+  const j = job ? get('SELECT agent, started FROM jobs WHERE id = ?', job) : null;
+  return j ? timeBox({ startedAt: j.started, timeoutMin: sessionLimitMin(cfg, j.agent), nowMs }) : null;
+}
+
+// The time box. An audit killed at its session limit kept none of its rulings: every row was still `?` and the tokens it spent bought
+// nothing. An audit now ends inside its limit without losing them: past the box the session stops ruling, `hq audit close --partial`
+// keeps every ruled row, the rows it did not reach stay `?` (never ok) and the next census carries them first.
+export const WRAP_MIN = 20;      // minutes kept before the session limit for the partial close, the run report and the last commit
+export const TOKEN_BOX = 7.5e6;  // weighted tokens, as the runner traces count them (subagents included): stop ruling past this
+/** Pure: the time box of a session, { deadline, left, over, why, tokens } from its start and its limit; null when the start is unknown. */
+export function timeBox({ startedAt, timeoutMin, nowMs = Date.now(), tokens = null, wrapMin = WRAP_MIN }) {
+  const t = Date.parse(startedAt || '');
+  if (Number.isNaN(t) || !(timeoutMin > 0)) return null;
+  const deadlineMs = t + (timeoutMin - wrapMin) * 60e3;
+  const late = nowMs >= deadlineMs; const heavy = tokens !== null && tokens >= TOKEN_BOX;
+  const why = late ? `time: the box closed at ${new Date(deadlineMs).toISOString().slice(11, 16)}Z, ${wrapMin} min before the ${timeoutMin}-min limit`
+    : heavy ? `tokens: ${(tokens / 1e6).toFixed(1)} M >= the ${(TOKEN_BOX / 1e6).toFixed(1)} M box` : '';
+  return { deadline: new Date(deadlineMs).toISOString(), left: Math.floor((deadlineMs - nowMs) / 60e3), over: late || heavy, why, tokens };
+}
+/** Pure: a partial close keeps the ruled rows as written; refused (bad) while a ruled row would not pass close. Unreached rows stay `?`. */
+export function partial(rows = [], v = {}, opts = {}) {
+  const unreached = rows.filter((r) => !v[r.id]).map((r) => r.id);
+  return { bad: open(rows.filter((r) => v[r.id]), v, opts), unreached, ruled: rows.length - unreached.length };
+}
+/** Pure: today's rows with the rows the previous audit left unreached put first (`carried` = its slot). A closed audit carries nothing. */
+export function carried(prev = {}, prevVerdicts = {}, rows = []) {
+  if (!prev?.rows?.length || prev.closed) return rows;
+  const today = new Map(rows.map((r) => [r.id, r]));
+  const carry = prev.rows.filter((r) => !prevVerdicts[r.id]).map((r) => ({ ...(today.get(r.id) ?? r), carried: prev.day }));
+  const ids = new Set(carry.map((r) => r.id));
+  return [...carry, ...rows.filter((r) => !ids.has(r.id))];
 }
