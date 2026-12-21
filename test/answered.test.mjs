@@ -200,3 +200,15 @@ test('a teammate blocker closes only with the key of the task that tracks the un
   assert.throws(() => setStatus('comment:t:blk', 'done', { note: 'nothing to do' }), /tracks the unblock/);
   assert.equal(setStatus('comment:t:blk', 'done', { note: 'K-12 tracks it, replied' }).status, 'done');
 });
+
+test("the assignee's own status note on an issue the owner filed opens nothing; a question in it, or another author, still does", () => {
+  const O = 'u-owner';
+  const c = (body, o = {}) => commentVerdict({ body, assignee: 'u-alice', author: 'u-alice', issue_author: O, ...o }, { owner: O, handle: 'sam', ownerCommented: false, newest: true });
+  for (const b of ['PR into rc: https://example.com/acme/web/pull/408 CI green, regression test added.', '## RC results (staging)\n\n**RC test: PASS** (test account)',
+    '**RC test: PASS** - [x] a full load of `/account?tab=leases` makes 0 status calls', 'Moved to Backlog: not scheduled yet, will re-plan with a new due date.',
+    '**Not picked into release-train-22-12-26** - its commit needs another task first.', '**✅ Verified on RC (staging, build ea7e7d70)** - the list loads', '**Test summary** all cases passed'])
+    assert.equal(c(b), null, b);
+  for (const b of ['PR into rc: https://example.com/acme/web/pull/1 could you review it?', '**RC test: PASS** but `x` looks odd, what do you think?', 'Fixed, thanks', 'Moved to Backlog: can you take this over'])
+    assert.equal(c(b)?.unsure, true, b);
+  assert.equal(c('**Test summary** all cases passed', { author: 'u-bob' })?.unsure, true);
+});

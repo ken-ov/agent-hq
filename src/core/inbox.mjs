@@ -82,6 +82,15 @@ export const readableTags = (t = '') => String(t).replace(/\[(@[^\]]+)\]\(https?
 export const BLOCKER = /\bblock(?:ed|ing|er)\b|\bon hold\b|\bwaiting (?:on|for)\b|\bback to backlog\b|\bcan(?:'|no)t\b[^.\n]{0,60}\buntil\b/i;
 /** The item reason for it; `hq dismiss`/`hq done` refuse such an item unless the note names the task that tracks the unblock. */
 export const BLOCKER_REASON = 'a teammate tagged you and names a blocker: never a status note. Find who unblocks it and make sure a task tracks that (create one if none), reply with that key';
+/**
+ * The assignee's own status note: a test or verification header ("**RC test: PASS**", "**Test summary**", "**✅ Verified on RC**", a
+ * "## RC results" heading first), "PR into rc:", "Moved to Backlog:", "**Not picked into release-train-…**", and nothing asked. URLs and
+ * code spans are cut before looking for a question ("`/account?tab=x`" is a path). On 14 days of such comments every one with these
+ * headers was dismissed by the session that read it.
+ */
+export const STATUS_NOTE = /^\s*(?:#{1,4} [^\n]*\n+\s*)?(?:[\p{L}.' -]{2,40}:\s*)?(?:\*\*(?:\p{Extended_Pictographic}️?\s*)?(?:RC (?:check|test|re-check)\b|Test summary\b|Moving to Verified\b|Verified (?:in|on) RC\b|Partly verified on RC\b|Fix is already merged\b|Not picked into release-train\b)|PR into rc:|Moved to (?:Backlog|Todo)\b)/iu;
+const ASKS_SOMETHING = /\?|\bplease\b|\bcould you\b|\bcan you\b|\bwould you\b|\bneeds? (?:you|me)\b|\breview (?:the|my|this|it|our)\b|@[a-z]|\/profiles\//i;
+export const isStatusNote = (body = '') => STATUS_NOTE.test(body) && !ASKS_SOMETHING.test(String(body).replace(/https?:\/\/\S+/g, '').replace(/`[^`\n]*`/g, ''));
 export function commentVerdict(c, ctx) {
   const body = c.body ?? '';
   const mention = Boolean(ctx.handle) && new RegExp(`(^|[\\s(>])@${reEsc(ctx.handle)}(?![\\w.+])|/profiles/${reEsc(ctx.handle)}\\b`, 'i').test(body);
@@ -92,6 +101,7 @@ export function commentVerdict(c, ctx) {
   if (c.issue_author !== ctx.owner && !ctx.ownerCommented) return null; // the owner neither filed nor wrote on this issue
   if (!ctx.newest) return null; // a later comment carries the conversation
   if (/(^|[\s(>])@[a-z][\w.]*|\/profiles\/[\w.]+/i.test(body)) return null; // tagged at someone else
+  if (c.author && c.author === c.assignee && isStatusNote(body)) return null; // the assignee's own status note, nothing asked
   return { unsure: true, reason: `comment on an issue you ${c.issue_author === ctx.owner ? 'filed for someone else' : 'commented on'}, with no tag: a status note, or a question you must answer?` };
 }
 
