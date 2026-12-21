@@ -52,7 +52,10 @@ export function parseTask(file, text) {
 export const watching = (t, now = Date.now()) => Date.parse(t?.watchUntil ?? '') > now;
 
 /** Pure: a started task with no PR and no blocker. It has one way out: a session that works it to its PR, or writes the blocker. */
-export const unfinished = (t) => Boolean(t) && t.stage === 'doing' && !t.stuck && !t.parked && !/\/pull\/\d+/.test([t.link, ...(t.done ?? [])].join(' '));
+// A PR is a URL (/pull/N), a merge request (/merge_requests/N) or the `repo#N` shorthand agents type (FN 2026-12-21: a task whose PR was
+// written `api#12` read as having none).
+export const PR_REF = /\/pull\/\d+|\/merge_requests\/\d+|(?<![\w/.-])[A-Za-z][\w.-]*(?:\/[\w.-]+)?#\d+\b/;
+export const unfinished = (t) => Boolean(t) && t.stage === 'doing' && !t.stuck && !t.parked && !PR_REF.test([t.link, ...(t.done ?? [])].join(' '));
 
 export function tasks() {
   if (!existsSync(ws('tasks'))) return [];

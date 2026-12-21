@@ -220,3 +220,12 @@ test('review digest: a merged or closed PR is not listed for review; a ping left
   assert.doesNotMatch(d.text, /pull\/1\b|pull\/2\b/);
   assert.match(composeDigest(rows, 1900, null).text, /\(2\)/);
 });
+
+test('unfinished: a PR written as repo#N or owner/repo#N counts as a PR; prose with no reference does not (FN 2026-12-21)', async () => {
+  const { unfinished } = await import('../src/core/workspace.mjs');
+  const t = (done) => ({ stage: 'doing', done: [done] });
+  assert.equal(unfinished(t('opened api#12, CI green')), false);
+  assert.equal(unfinished(t('opened acme/api#12')), false);
+  assert.equal(unfinished(t('https://github.com/acme/api/pull/12')), false);
+  assert.equal(unfinished(t('started the branch, step 3 of 5')), true);
+});
