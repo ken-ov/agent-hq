@@ -138,7 +138,7 @@ test('with reply.reviewDigest set, a review:<KEY> post is queued, then sent as o
     assert.equal(sent.length, before, 'nothing goes out per PR');
     await assert.rejects(post(cfg, [chat], { channel: ch, key: 'review:T-1', text: 'again', source: 'demo' }), /already queued/);
     assert.equal(reviewDigestDue(cfg), true);
-    const r = await sendReviewDigest(cfg, [chat]);
+    const r = await sendReviewDigest(cfg, [chat], { prState: () => 'OPEN' });
     assert.equal(r.sent, true);
     assert.equal(sent.length, before + 1);
     assert.equal(sent.at(-1).text, '*PRs for review (2)*\n• <https://tracker.example/issue/T-1|T-1> <https://github.com/acme/api/pull/1|api#1>: fix x\n• <https://tracker.example/issue/T-2|T-2> <https://github.com/acme/web/pull/2|web#2>: fix y fix x');
@@ -207,4 +207,16 @@ test('a queued post links to the message it answers, else its thread root, else 
   assert.equal(outboxLink({ thread: '1796951166.477509', key: 'remind:A-1' }), 'https://ws.slack.com/archives/C000000000/p1796951166477509');
   assert.equal(outboxLink({ thread: null }), null);
   assert.equal(outboxLink({ thread: '1.000001' }), null);
+});
+
+test('review digest: a merged or closed PR is not listed for review; a ping left with no open PR is carried with no line (FN 2026-12-21)', async () => {
+  const { composeDigest } = await import('../src/core/gates.mjs');
+  const rows = [{ id: 'm1', key: 'review:T-1', text: 'https://github.com/acme/api/pull/1 adds a field' },
+    { id: 'm2', key: 'review:T-2', text: 'https://github.com/acme/api/pull/2 (main) and https://github.com/acme/api/pull/3 (rc): fix' }];
+  const live = new Map([['https://github.com/acme/api/pull/1', 'MERGED'], ['https://github.com/acme/api/pull/2', 'CLOSED'], ['https://github.com/acme/api/pull/3', 'OPEN']]);
+  const d = composeDigest(rows, 1900, null, live);
+  assert.deepEqual(d.ids, ['m1', 'm2']);
+  assert.match(d.text, /^\*PRs for review \(1\)\*/);
+  assert.doesNotMatch(d.text, /pull\/1\b|pull\/2\b/);
+  assert.match(composeDigest(rows, 1900, null).text, /\(2\)/);
 });

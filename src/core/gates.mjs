@@ -18,6 +18,7 @@
 //     (default 2), stuck reminder and Done audit sharing it, and never while one waits in the outbox (FN 2026-12-10)
 import { all, get, run, upsert } from './store.mjs';
 import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { item, setStatus } from './inbox.mjs';
 import { existsSync } from 'node:fs';
 import { stopped, ws } from './workspace.mjs';
@@ -236,12 +237,16 @@ export function digestLine({ key, prs, summary }, base = null) {
 
 /** Pure: the digest text and the ids it carries. One line per ping; a PR already listed is not listed twice; entries that do
  *  not fit in `max` chars wait for the next digest. */
-export function composeDigest(rows, max = 1900, base = null) {
+// `live` (FN 2026-12-21: a digest listed nine PRs "for review" that agents had merged minutes after queuing the pings): Map url ->
+// GitHub state (OPEN, MERGED, CLOSED), read right before the send. A merged or closed PR is not listed; a ping left with no open PR
+// is carried (its id consumed) with no line. Without `live` every PR is listed.
+export function composeDigest(rows, max = 1900, base = null, live = null) {
   const lines = []; const ids = []; const seenPr = new Set(); const seenLine = new Set();
   const head = (n) => `*PRs for review (${n})*`;
+  const gone = (url) => Boolean(live && ['MERGED', 'CLOSED'].includes(String(live.get(url) ?? '').toUpperCase()));
   for (const e of rows) {
     const p = parsePing(e);
-    const all = p.prs.length; p.prs = p.prs.filter((x) => !seenPr.has(x.url));
+    const all = p.prs.length; p.prs = p.prs.filter((x) => !seenPr.has(x.url) && !gone(x.url));
     const l = p.prs.length || !all ? digestLine(p, base) : '';
     const add = l && !seenLine.has(l) ? [l] : [];
     const next = [...lines, ...add.map((x) => `• ${x}`)];
@@ -253,11 +258,21 @@ export function composeDigest(rows, max = 1900, base = null) {
 }
 
 /** Post the pending review pings as one message (the dispatcher calls it when reviewDigestDue). */
-export async function sendReviewDigest(cfg, adapters) {
+const ghPrState = (url) => JSON.parse(execFileSync('gh', ['pr', 'view', url, '--json', 'state'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30e3 })).state;
+export async function sendReviewDigest(cfg, adapters, { prState = ghPrState } = {}) {
   const rows = all('SELECT * FROM review_batch WHERE digest_at IS NULL ORDER BY at');
   const rd = cfg.reply.reviewDigest;
-  const { text, ids } = composeDigest(rows, 1900, rd.issueUrl ?? null);
-  if (!text) return { sent: false };
+  // The PRs' real state before the send: GitHub unreadable = no digest this tick (a stale list is worse than a late one).
+  const live = new Map();
+  for (const url of new Set(rows.flatMap((e) => parsePing(e).prs.map((p) => p.url)))) live.set(url, prState(url));
+  const { text, ids } = composeDigest(rows, 1900, rd.issueUrl ?? null, live);
+  if (!text) {
+    // Every pending PR merged or closed: the pings are carried with no post, stamped with the last real digest's time (or the epoch),
+    // so max(digest_at) does not restart the 3 h clock.
+    const last = get('SELECT max(digest_at) AS at FROM review_batch')?.at ?? new Date(0).toISOString();
+    for (const id of ids) run('UPDATE review_batch SET digest_at = ? WHERE id = ?', last, id);
+    return { sent: false, carried: ids.length };
+  }
   const r = await post(cfg, adapters, { channel: rd.channel ?? rows[0].channel, text, source: rows[0].source ?? undefined, digest: true });
   const at = new Date().toISOString();
   for (const id of ids) run('UPDATE review_batch SET digest_at = ? WHERE id = ?', at, id);
