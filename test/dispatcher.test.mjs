@@ -320,13 +320,19 @@ test('task sessions: each todo task of the agent gets its own session beside the
   assert.equal(all("SELECT 1 FROM runs WHERE agent = 'nightly' AND task = 'TS-1'").length, 1, 'the dispatcher adds no "ended without hq log" run for a task session that logged');
 });
 
-test('a task answering a teammate ask (ask: line) goes before plain todo tasks and its session is told to build it and answer the thread', () => {
+test('a task answering a teammate ask (ask: line) has its own slots beside plain todo tasks and its session is told to build it and answer the thread', () => {
   init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
   const task = (key, body) => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: todo\nowner: asker\n${body}\n`);
   task('AK-1', ''); task('AK-2', 'ask: https://chat.example.com/archives/C1/p1'); task('AK-3', 'ask: https://chat.example.com/archives/C1/p2\nstuck: the owner decides');
   const agent = { id: 'asker', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 1 } };
-  assert.deepEqual(todoKeys(agent), ['AK-2'], 'the asked task takes the one slot before an older plain todo task');
-  assert.deepEqual(todoKeys({ ...agent, taskSessions: { max: 2 } }), ['AK-2', 'AK-1'], 'a stuck asked task waits like any stuck task');
+  assert.deepEqual(todoKeys({ ...agent, taskSessions: { max: 1, askMax: 0 } }), ['AK-2'], 'no ask lane: the asked task takes the one slot before an older plain todo task');
+  assert.deepEqual(todoKeys(agent), ['AK-2', 'AK-1'], 'ask lane: both start; a stuck asked task waits like any stuck task');
+  const job = (reason, status, at) => run('INSERT INTO jobs (agent, reason, status, created, not_before, started, ended) VALUES (?, ?, ?, ?, ?, ?, ?)', 'asker', reason, status, at, at, at, status === 'done' ? at : null);
+  job('todo AK-1', 'running', new Date().toISOString());
+  assert.deepEqual(todoKeys(agent), ['AK-2'], 'the plain slot is taken by a running session: the ask still starts');
+  job('todo AK-2', 'done', new Date(Date.now() - 30 * 60e3).toISOString());
+  assert.deepEqual(todoKeys(agent), [], 'an ask waits askRepeatMin after its session');
+  assert.deepEqual(todoKeys(agent, new Date(Date.now() + 31 * 60e3)), ['AK-2'], 'then it starts again, long before repeatMin');
   const cfg = { ...base, agents: [agent] };
   assert.match(composePrompt(cfg, agent, 'todo AK-2'), /TEAMMATE ASK: AK-2 answers a teammate's ask \(https:\/\/chat\.example\.com\/archives\/C1\/p1\)/);
   assert.doesNotMatch(composePrompt(cfg, agent, 'todo AK-1'), /TEAMMATE ASK/);

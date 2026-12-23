@@ -110,7 +110,9 @@ export function reasonFor(cfg, agent, d = new Date()) {
 // resumeMin after its last one, before any new task, until it is done: a session that died with a commit and no PR was never picked up
 // again. After resumeTries sessions it waits repeatMin between them and its run must split it. One that had no session (the agent's own
 // run works it) waits until its file is quiet for repeatMin.
-export const TASK_SESSIONS = { max: 2, repeatMin: 240, backlogWip: 3, resumeMin: 10, resumeTries: 4 };
+// A task with an `ask:` line (a teammate waits on it) has slots of its own: askMax beside `max`, and a session again after askRepeatMin,
+// so an ask starts on the next tick however long the sessions already running take. askMax 0 = it shares `max` like any todo task.
+export const TASK_SESSIONS = { max: 2, repeatMin: 240, backlogWip: 3, resumeMin: 10, resumeTries: 4, askMax: 2, askRepeatMin: 60 };
 /** Pure: the task key of a `todo <KEY>` job, else null. */
 export const taskJob = (reason = '') => /^todo (\S+)/.exec(String(reason))?.[1] ?? null;
 /**
@@ -155,21 +157,26 @@ export function todoKeys(agent, d = new Date()) {
   const asked = open.filter((t) => t.ask && !capped.includes(t.key)).map((t) => t.key);
   // Capped keys take the free slots first, whatever their last session: dueTodo ranks by the oldest session, so one list let a todo
   // task that never had a session beat the UNSTICK run of a task that had one (seen live: 28 days past the cap, two slots lost).
-  const free = opt.max - live.length;
+  // Its own lane (askMax): an ask filed while every slot ran a long session waited for one of them to end (seen live: 41 min).
+  const isAsk = new Set(mine.filter((t) => t.ask).map((t) => t.key));
+  const lane = opt.askMax > 0;
+  const liveAsks = lane ? live.filter((k) => isAsk.has(k)).length : 0;
+  const free = opt.max - (live.length - liveAsks);
   const first = dueTodo(capped, seen, { now: d.getTime(), busy: live, free, repeatMin: opt.repeatMin });
-  const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: free - first.length, repeatMin: opt.repeatMin });
+  const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: lane ? opt.askMax - liveAsks : free - first.length, repeatMin: lane ? opt.askRepeatMin : opt.repeatMin });
+  const shared = lane ? 0 : second.length; // the plain slots the asks took
   const sessions = (k) => rows.filter((r) => taskJob(r.reason) === k).length;
   const quiet = (t) => (seen[t.key] ? d.getTime() - Date.parse(seen[t.key]) >= (sessions(t.key) >= opt.resumeTries ? opt.repeatMin : opt.resumeMin) * 60e3 : d.getTime() - t.mtime >= opt.repeatMin * 60e3);
   const resume = mine.filter((t) => unfinished(t) && !watching(t, d.getTime()) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && ![...live, ...first, ...second].includes(t.key) && quiet(t))
-    .map((t) => t.key).slice(0, Math.max(0, free - first.length - second.length));
+    .map((t) => t.key).slice(0, Math.max(0, free - first.length - shared));
   const ahead = [...first, ...second, ...resume];
-  const plain = dueTodo(todo.filter((k) => !capped.includes(k) && !asked.includes(k)), seen, { now: d.getTime(), busy: [...live, ...ahead], free: free - ahead.length, repeatMin: opt.repeatMin });
+  const plain = dueTodo(todo.filter((k) => !capped.includes(k) && !asked.includes(k)), seen, { now: d.getTime(), busy: [...live, ...ahead], free: free - first.length - shared - resume.length, repeatMin: opt.repeatMin });
   const taken = [...ahead, ...plain];
   const wip = mine.filter((t) => ['doing', 'review'].includes(t.stage) && !t.stuck && (!t.owner || t.owner === agent.id)).length;
   if (wip >= opt.backlogWip) return taken;
   const backlog = backlogOrder(open.filter((t) => inBacklog.has(t.key) && !capped.includes(t.key) && !asked.includes(t.key)).map((t) => t.key), issues,
     mine.filter((t) => ['todo', 'doing'].includes(t.stage) && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id)).map((t) => t.key));
-  return [...taken, ...dueTodo(backlog, seen, { now: d.getTime(), busy: [...live, ...taken], free: free - taken.length, repeatMin: opt.repeatMin, ranked: true })];
+  return [...taken, ...dueTodo(backlog, seen, { now: d.getTime(), busy: [...live, ...taken], free: free - first.length - shared - resume.length - plain.length, repeatMin: opt.repeatMin, ranked: true })];
 }
 
 /** The no-model gate for cadence runs: a shell command, exit 0 = there is work. "{hq}" = this install's CLI. */

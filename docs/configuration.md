@@ -69,6 +69,8 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
       "reviewHoldMin": 180,                // ... or when the oldest has waited this long: one session per batch
       "taskSessions": { "max": 2, "repeatMin": 240 }, // (a builder) each todo task of this agent that nobody works gets a session of its own, `max` at once,
                                            // beside the agent's own run and outside runner.maxSessions; a task waits repeatMin after its session. Off by default.
+                                           // a task with an `ask:` line (a teammate waits on it) has slots of its own: `askMax` (2) beside `max`, again after
+                                           // `askRepeatMin` (60); askMax 0 = it shares `max`, first in line.
                                            // a task stuck for 7 days (its `stuck:` line; a `parked:` line stops the clock) goes first, as a run that must decide it.
                                            // a task with `watch-until: <ISO time>` in the future (a post-deploy watch) gets no session before it ends.
                                            // no todo task due -> tasks whose issue is in the tracker's backlog, by project priority, then milestone, then
