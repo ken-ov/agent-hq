@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// A stakeholder with an approval channel (FN 2026-12-09): every post there waits in the outbox for the owner.
+// A stakeholder with an owner-only channel: agents post nothing there (FN 2026-12-23).
 writeFileSync(join(HOME, 'hq.config.json'), JSON.stringify({
   ...CONFIG,
-  reply: { ...CONFIG.reply, allowedChannels: ['#team', '#core'], approvalChannels: ['#core'] },
+  reply: { ...CONFIG.reply, allowedChannels: ['#team', '#core'], ownerOnlyChannels: ['#core'] },
   stakeholders: [{ name: 'Pat', ids: { demo: 'u-pat' }, channel: '#core' }],
   stakeholderLoop: { readyStates: ['Verified'], staleHours: 36 },
 }));

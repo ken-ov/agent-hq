@@ -20,7 +20,7 @@ export const DEFAULTS = {
   runner: { type: 'claude-code', model: 'sonnet', maxSessions: 2, timeoutMin: 60 },
   dispatcher: { tickSeconds: 30, syncEveryMin: 5 },
   agents: [],
-  reply: { minConfidence: 0.85, allowedChannels: [], approvalChannels: [] },
+  reply: { minConfidence: 0.85, allowedChannels: [], ownerOnlyChannels: [] },
   stakeholders: [],
   guard: { writable: ['workspace/**'], deny: [] },
   judge: { enabled: true, model: 'sonnet', everyMin: 30, max: 8, hours: 48 },

@@ -65,19 +65,19 @@ test('should show new tracker work with the agents when only a drafted reply nee
   }
 });
 
-test('the snapshot carries what stops every start and the posts waiting for the owner; the page has the hold bar and parses', async () => {
+test('the snapshot carries what stops every start ; nothing waits for the owner to send; the page has the hold bar and parses', async () => {
   kv('auth:error', JSON.stringify({ at: '2026-01-01T00:00:00Z', agent: 'triage', message: 'Not logged in' }));
-  run("INSERT INTO outbox (id, at, channel, text, status) VALUES ('ob1', '2026-01-01', '#stakeholders', 'Release note for Friday', 'pending')");
   const s = await serve({});
   try {
     const snap = await (await fetch(`${s.url}/api/snapshot`)).json();
     assert.equal(snap.auth.message, 'Not logged in');
-    assert.deepEqual(snap.outbox.map((o) => [o.id, o.channel]), [['ob1', '#stakeholders']]);
+    assert.equal(snap.outbox, undefined);
     const html = await (await fetch(`${s.url}/`)).text();
     assert.doesNotThrow(() => new vm.Script(html.match(/<script>([\s\S]*)<\/script>/)[1]));
-    for (const hook of ['id="hold"', 's.outbox', 'flash-bad', 'failed.set(']) assert.ok(html.includes(hook), hook);
+    assert.ok(!/outbox/i.test(html));
+    for (const hook of ['id="hold"', 'flash-bad', 'failed.set(']) assert.ok(html.includes(hook), hook);
   } finally {
     await s.close();
-    kv('auth:error', null); run("DELETE FROM outbox WHERE id = 'ob1'");
+    kv('auth:error', null);
   }
 });

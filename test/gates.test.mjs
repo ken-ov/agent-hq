@@ -61,17 +61,15 @@ test('STOP blocks every send', async () => {
   rmSync(ws('STOP'));
 });
 
-test('while slack-review-required is set, an agent thread reply and its reminder queue for the owner, a thread reminder is refused, and the owner still posts', async () => {
+test('while slack-review-required is set, an agent thread reply and reminder are refused, never drafted for the owner, and the owner still posts', async () => {
   const flag = ws('state', 'slack-review-required');
   writeFileSync(flag, '');
   const before = sent.length;
   process.env.HQ_AGENT = 'assistant';
   try {
-    const tq = await post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'done' });
-    assert.equal(tq.queued, true, 'a held thread answer waits in the outbox for the owner (FN 2026-12-11), never refused and lost');
+    await assert.rejects(post(cfg, [chat], { channel: '#team', thread: 'q1', text: 'done' }), (e) => e.code === 'review');
     await assert.rejects(post(cfg, [chat], { channel: '#team', thread: 'q1', key: 'remind:T-1', text: 'ping again' }), (e) => e.code === 'review');
-    const rq = await post(cfg, [chat], { channel: '#team', key: 'remind:T-1', text: 'ping' });
-    assert.equal(rq.queued, true, 'a held top-level reminder waits in the outbox for the owner');
+    await assert.rejects(post(cfg, [chat], { channel: '#team', key: 'remind:T-1', text: 'ping' }), (e) => e.code === 'review');
     cfg.reply.alertChannels = ['#team'];
     const a = await post(cfg, [chat], { channel: '#team', thread: 'alert1', text: 'No task: recovered.' });
     assert.equal(a.sent, true, 'an alert verdict is not held');
@@ -90,84 +88,22 @@ test('while slack-review-required is set, an agent thread reply and its reminder
   }
 });
 
-test('a release-schedule post is queued for the owner, never sent; the owner sends it with sendQueued', async () => {
-  const { outbox, sendQueued } = await import('../src/core/gates.mjs');
-  process.env.HQ_TODAY = '2026-12-10'; // the working day before the Fri Dec 11 train
+test('nothing is drafted for the owner to send: a release-train post is refused, an agent is refused in an owner-only channel (FN 2026-12-23)', async () => {
+  const g = await import('../src/core/gates.mjs');
+  for (const f of ['outbox', 'sendQueued', 'outboxLink', 'releaseRefusal']) assert.equal(g[f], undefined, f);
+  const ch = cfg.reply.allowedChannels[0];
   const before = sent.length;
-  const ch = cfg.reply.allowedChannels[0];
-  const q = await post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train (2 PM): 12 tickets.', key: 'release:2026-12-11', source: 'demo' });
-  assert.equal(q.queued, true);
-  assert.equal(sent.length, before);
-  const again = await post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train (2 PM): 12 tickets.', key: 'release:2026-12-11', source: 'demo' });
-  assert.equal(again.id, q.id);
-  assert.equal(outbox().filter((e) => e.id === q.id).length, 1);
-  process.env.HQ_AGENT = 'release-train';
-  await assert.rejects(sendQueued(cfg, [chat], q.id), /only the owner/);
-  delete process.env.HQ_AGENT;
-  const r = await sendQueued(cfg, [chat], q.id);
-  assert.equal(r.sent, true);
-  assert.equal(sent.length, before + 1);
-  assert.equal(outbox().some((e) => e.id === q.id), false);
-  delete process.env.HQ_TODAY;
-});
-
-test('the release train posts only its announcement, top-level, the working day before the train (FN 2026-12-09)', async () => {
-  const { releaseRefusal, workdayBefore } = await import('../src/core/gates.mjs');
-  const ch = cfg.reply.allowedChannels[0];
-  process.env.HQ_TODAY = '2026-12-10';
+  await assert.rejects(post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train (2 PM): 12 tickets.', key: 'release:2026-12-11', source: 'demo' }), (e) => e.code === 'release-only');
+  await assert.rejects(post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train: TASK-1 not merged yet.', key: 'cutoff:TASK-1', train: '2026-12-11', source: 'demo' }), (e) => e.code === 'release-only');
+  cfg.reply.ownerOnlyChannels = [ch];
+  process.env.HQ_AGENT = 'assistant';
   try {
-    await assert.rejects(post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train: TASK-1 not merged yet.', key: 'cutoff:TASK-1', train: '2026-12-11', source: 'demo' }), /only post is the announcement/);
-    await assert.rejects(post(cfg, [chat], { channel: ch, thread: 't1', text: 'Fri Dec 11 train: update.', key: 'release:2026-12-11', source: 'demo' }), /no thread replies/);
-    process.env.HQ_TODAY = '2026-12-11';
-    await assert.rejects(post(cfg, [chat], { channel: ch, text: 'Fri Dec 11 train: 3 tickets.', key: 'release:2026-12-11', source: 'demo' }), /only on 2026-12-10/);
-  } finally { delete process.env.HQ_TODAY; }
-  assert.equal(releaseRefusal({ key: 'release:2026-12-11', today: '2026-12-11', approved: true }), null);
-  assert.equal(workdayBefore('2026-12-08'), '2026-12-07');
-  assert.equal(workdayBefore('2026-12-14'), '2026-12-11');
-});
-
-test('with reply.reviewDigest set, a review:<KEY> post is queued, then sent as one list when due (3 h apart, work hours)', async () => {
-  const { reviewDigestDue, sendReviewDigest } = await import('../src/core/gates.mjs');
-  const ch = cfg.reply.allowedChannels[0];
-  cfg.reply.reviewDigest = { everyMin: 180, hours: '0-24', workDays: [0, 1, 2, 3, 4, 5, 6], channel: ch, issueUrl: 'https://tracker.example/issue/' };
-  try {
-    const before = sent.length;
-    const a = await post(cfg, [chat], { channel: ch, key: 'review:T-1', text: 'https://github.com/acme/api/pull/1 fix x', source: 'demo' });
-    const b = await post(cfg, [chat], { channel: ch, key: 'review:T-2', text: 'PRs:\nhttps://github.com/acme/web/pull/2 fix y\nhttps://github.com/acme/api/pull/1 fix x', source: 'demo' });
-    assert.equal(a.batched, true); assert.equal(b.batched, true);
-    assert.equal(sent.length, before, 'nothing goes out per PR');
-    await assert.rejects(post(cfg, [chat], { channel: ch, key: 'review:T-1', text: 'again', source: 'demo' }), /already queued/);
-    assert.equal(reviewDigestDue(cfg), true);
-    const r = await sendReviewDigest(cfg, [chat], { prState: () => 'OPEN' });
-    assert.equal(r.sent, true);
-    assert.equal(sent.length, before + 1);
-    assert.equal(sent.at(-1).text, '*PRs for review (2)*\n• <https://tracker.example/issue/T-1|T-1> <https://github.com/acme/api/pull/1|api#1>: fix x\n• <https://tracker.example/issue/T-2|T-2> <https://github.com/acme/web/pull/2|web#2>: fix y fix x');
-    await post(cfg, [chat], { channel: ch, key: 'review:T-3', text: 'https://github.com/acme/api/pull/3 z', source: 'demo' });
-    assert.equal(reviewDigestDue(cfg), false, 'the next digest waits 3 h');
-    assert.equal(reviewDigestDue(cfg, new Date(Date.now() + 181 * 60e3)), true);
-    cfg.reply.reviewDigest.hours = '0-0';
-    assert.equal(reviewDigestDue(cfg, new Date(Date.now() + 181 * 60e3)), false, 'outside the hours nothing is sent');
-  } finally { delete cfg.reply.reviewDigest; }
-});
-
-test('review digest: every link hidden in its label, agent openers dropped, one `key PR(s): summary` line per ping', async () => {
-  const { composeDigest } = await import('../src/core/gates.mjs');
-  const B = 'https://tracker.example/issue/';
-  const ping = (id, key, text) => ({ id, key: `review:${key}`, text });
-  const rd = composeDigest([
-    ping('r1', 'T-1364', 'Hello, review request: <https://github.com/acme/api/pull/1323|api#1323> for <https://tracker.example/issue/T-1364|T-1364>: an agent can relist an unpaid lease.'),
-    ping('r2', 'T-1731', 'PR for review: https://github.com/acme/web/pull/2828 — T-1731 rc twin of #2709'),
-    ping('r3', 'T-933', 'T-933 image optimizer serves WebP only:\nhttps://github.com/acme/web/pull/2829 (rc)\nhttps://github.com/acme/web/pull/2830 (main)'),
-    ping('r4', 'T-1689', 'T-1689: keep the deploy .env out of the Docker image (web https://github.com/acme/web/pull/2831, site https://github.com/acme/site/pull/313)'),
-    ping('r5', 'T-1048', 'T-1048 (BE): internal notes. https://github.com/acme/api/pull/1322 into rc, CI green. Needs a review.'),
-  ], 1900, B).text;
-  assert.equal(rd, ['*PRs for review (5)*',
-    `• <${B}T-1364|T-1364> <https://github.com/acme/api/pull/1323|api#1323>: an agent can relist an unpaid lease`,
-    `• <${B}T-1731|T-1731> <https://github.com/acme/web/pull/2828|web#2828>: rc twin of #2709`,
-    `• <${B}T-933|T-933> <https://github.com/acme/web/pull/2829|web#2829> (rc), <https://github.com/acme/web/pull/2830|web#2830> (main): image optimizer serves WebP only`,
-    `• <${B}T-1689|T-1689> <https://github.com/acme/web/pull/2831|web#2831>, <https://github.com/acme/site/pull/313|site#313>: keep the deploy .env out of the Docker image`,
-    `• <${B}T-1048|T-1048> <https://github.com/acme/api/pull/1322|api#1322> (rc): internal notes`].join('\n'));
-  assert.doesNotMatch(rd.replace(/<https?:\/\/[^>|]+\|[^>]+>/g, ''), /https?:\/\//, 'no bare URL');
+    await assert.rejects(post(cfg, [chat], { channel: ch, text: 'Two answers still block the plan.' }), (e) => e.code === 'owner');
+    assert.equal(sent.length, before);
+    delete process.env.HQ_AGENT;
+    assert.equal((await post(cfg, [chat], { channel: ch, text: 'Weekly update.' })).sent, true, 'the owner posts there');
+  } finally { delete process.env.HQ_AGENT; delete cfg.reply.ownerOnlyChannels; }
+  assert.equal(g.workdayBefore('2026-12-08'), '2026-12-07');
 });
 
 test('two posts with one key at the same moment: one is sent, the other is refused; a failed send frees the key', async () => {
@@ -184,7 +120,6 @@ test('two posts with one key at the same moment: one is sent, the other is refus
 
 test('an agent ticket nudge (remind:<TICKET> or doneaudit:) goes out at most once every 2 days; the owner and other keys are not held', async () => {
   const { run: sql } = await import('../src/core/store.mjs');
-  sql("UPDATE outbox SET status = 'discarded' WHERE status = 'pending'");
   const out = [];
   const c = { id: 'demo', post: async (m) => { out.push(m); return { id: `n-${out.length}` }; } };
   process.env.HQ_AGENT = 'issue-hunter';
@@ -196,17 +131,6 @@ test('an agent ticket nudge (remind:<TICKET> or doneaudit:) goes out at most onc
     assert.equal((await post(cfg, [c], { channel: '#team', key: 'doneaudit:T-78', text: 'T-78 has no note' })).sent, true, 'two days later it goes out');
   } finally { delete process.env.HQ_AGENT; }
   assert.equal((await post(cfg, [c], { channel: '#team', key: 'remind:T-80', text: 'owner nudge' })).sent, true, 'the owner is never held');
-});
-
-test('a queued post links to the message it answers, else its thread root, else nothing (FN 2026-12-11)', async () => {
-  const { outboxLink } = await import('../src/core/gates.mjs');
-  const { upsert } = await import('../src/core/store.mjs');
-  for (const ts of ['1796951166.477509', '1796973550.681639'])
-    upsert('messages', { source: 'slack', id: `C000000000:${ts}`, channel: 'C000000000', thread: 'C000000000:1796951166.477509', text: 'x', at: new Date().toISOString(), url: `https://ws.slack.com/archives/C000000000/p${ts.replace('.', '')}` }, 'source,id');
-  assert.equal(outboxLink({ thread: '1796951166.477509', key: 'reply:1796973550.681639' }), 'https://ws.slack.com/archives/C000000000/p1796973550681639');
-  assert.equal(outboxLink({ thread: '1796951166.477509', key: 'remind:A-1' }), 'https://ws.slack.com/archives/C000000000/p1796951166477509');
-  assert.equal(outboxLink({ thread: null }), null);
-  assert.equal(outboxLink({ thread: '1.000001' }), null);
 });
 
 test('review digest: a merged or closed PR is not listed for review; a ping left with no open PR is carried with no line (FN 2026-12-21)', async () => {
