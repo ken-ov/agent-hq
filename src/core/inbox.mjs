@@ -5,6 +5,7 @@
 import { all, get, run, tx, upsert } from './store.mjs';
 import { isOwner, isTeammate } from './config.mjs';
 import { items as stakeholderItems } from './stakeholders.mjs';
+import { FINISHED, owedKeys } from './owed.mjs';
 
 const DAY = 864e5;
 const CLOSERS = /^(ok(ay)?|thanks?|thank you|thx|done|got it|noted|great|cool|nice|lgtm|👍|🙏|✅)[.!\s]*$/i;
@@ -155,6 +156,26 @@ export const RULES = {
         return [{ ref: `comment:${c.source}:${c.id}`, role: 'pm', kind: 'comment', source: c.source, who: c.author_name ?? c.author, summary: `${c.issue_key} ${c.title}: ${readableTags(c.body)}`, link: c.url, reason: v.reason, at: c.at, ...(v.unsure ? { unsure: true } : {}) }];
       });
   },
+  /**
+   * The owner's account told a thread "I'll let you know" / "still building it", and the task is finished now (owed.mjs). The answer
+   * that opened the thread is closed by then, so nothing else remembers the promise. The task must have moved after the promise
+   * (moved_at), else an old finished key in the same line would open an item. The next real line of the owner in the thread closes it.
+   */
+  owed(cfg, _since, now = Date.now()) {
+    const since = new Date(now - 60 * DAY).toISOString(); // a promise on a task that takes weeks is still kept
+    return all(`SELECT DISTINCT source, channel, thread FROM messages WHERE kind = 'chat' AND thread IS NOT NULL AND at > ?`, since).filter((t) => cfg.owner.ids?.[t.source] && !direct(t.channel))
+      .flatMap((t) => {
+        const owner = cfg.owner.ids[t.source];
+        const thread = all(`SELECT * FROM messages WHERE kind = 'chat' AND source = ? AND channel IS ? AND thread = ? ORDER BY at`, t.source, t.channel, t.thread);
+        const o = owedKeys(thread, { owner, minor: (x) => CLOSERS.test(x) || holding(x) });
+        return (o?.keys ?? []).flatMap((key) => {
+          const i = get('SELECT * FROM issues WHERE key = ?', key);
+          if (!i || !FINISHED(i) || !(i.moved_at > o.said.at) || (o.kind === 'working' && i.assignee !== cfg.owner.ids?.[i.source])) return [];
+          return [{ ref: `owed:${t.source}:${o.said.id}:${key}`, role: 'pm', kind: 'owed', source: t.source, who: o.person.author_name ?? o.person.author, summary: `${key} is finished, this thread was not told: ${o.said.text}`, link: o.said.url,
+            reason: `you said you would come back or that it was not ready; ${key} is finished now. Tell the thread the result (hq reply)`, at: i.moved_at, channel: t.channel, thread: t.thread }];
+        });
+      });
+  },
   /** A new issue nobody owns yet. */
   triage(cfg, since) {
     return all(`SELECT i.*, p.name AS author_name FROM issues i LEFT JOIN people p ON p.source = i.source AND p.ext_id = i.author
@@ -184,7 +205,7 @@ export const RULES = {
 /** Re-derive the inbox: open new items, close the ones whose rule stopped firing. Returns { opened, resolved, open }. */
 export function derive(cfg, { days = 14, now = Date.now() } = {}) {
   const since = new Date(now - days * DAY).toISOString();
-  const found = Object.values(RULES).flatMap((rule) => rule(cfg, since));
+  const found = Object.values(RULES).flatMap((rule) => rule(cfg, since, now));
   const live = new Set(found.map((f) => f.ref));
   let opened = 0;
   let resolved = 0;
@@ -235,6 +256,9 @@ export function setStatus(idOrRef, status, fields = {}) {
   // (FN 2026-12-11). Send it (the owner), or pass dropDraft when no answer is owed.
   if (['done', 'dismissed'].includes(status) && it.status === 'drafted' && process.env.HQ_AGENT && !fields.dropDraft)
     throw new Error(`${it.ref}'s answer is still a draft the asker never got; leave it for the owner's send, or pass --drop-draft if no answer is owed`);
+  // An owed reply is `done` only by telling the thread: an agent closing it by hand is the forgotten reply again.
+  if (status === 'done' && it.kind === 'owed' && process.env.HQ_AGENT && !/^replied /.test(fields.note ?? ''))
+    throw new Error(`${it.ref}: the thread was not told yet; answer it with hq reply ${it.id}, or dismiss it with --note "<why no answer is owed>"`);
   run('UPDATE items SET status = ?, note = coalesce(?, note), draft = coalesce(?, draft), confidence = coalesce(?, confidence), updated = ? WHERE ref = ?',
     status, fields.note ?? null, fields.draft ?? null, fields.confidence ?? null, new Date().toISOString(), it.ref);
   return item(it.ref);

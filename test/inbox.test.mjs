@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
-import { derive, openItems, item } from '../src/core/inbox.mjs';
+import { derive, openItems, item, setStatus } from '../src/core/inbox.mjs';
 
 const cfg = loadConfig();
 const s = sinkFor('demo');
@@ -56,4 +56,29 @@ test('open alerts and person mail open items; no-reply mail does not', () => {
   s.alert({ id: 'E-1', title: 'boom', status: 'resolved' });
   derive(cfg);
   assert.ok(!refs().includes('alert:demo:E-1'));
+});
+
+test('a finished task whose thread was promised news opens an owed item until the thread is told', () => {
+  const say = (id, author, text, ago, thread, channel = '#team') => s.message({ id, channel, thread, author, text, at: minutesAgo(ago) });
+  const issue = (key, stateType, assignee = 'u-owner') => s.issue({ key, title: key, state: stateType, stateType, assignee, createdAt: minutesAgo(500), updatedAt: minutesAgo(1) });
+  const owed = () => openItems().filter((i) => i.kind === 'owed').map((i) => i.summary.split(' ')[0]).sort();
+  for (const k of ['K-61', 'K-62', 'K-63', 'K-64']) issue(k, 'started', k === 'K-63' ? 'u-alice' : 'u-owner');
+  issue('K-65', 'completed');
+  say('o1', 'u-alice', 'can staging send mail?', 90); say('o1r', 'u-owner', "Not yet, K-61 adds it. I'll let you know when it is set", 80, 'o1'); say('o1t', 'u-owner', 'ok', 70, 'o1');
+  say('o2', 'u-owner', 'Today: still working on K-62', 90);
+  say('o3', 'u-alice', 'how is it?', 90); say('o3r', 'u-owner', 'K-63 is in progress', 80, 'o3');
+  say('o4', 'u-alice', 'how is it?', 90, undefined, 'dm-alice'); say('o4r', 'u-owner', "K-64: I'll let you know", 80, 'o4', 'dm-alice');
+  say('o5', 'u-alice', 'and this?', 90); say('o5r', 'u-owner', "K-65 was done last week, I'll ping you about the rest", 80, 'o5');
+  derive(cfg);
+  assert.deepEqual(owed(), []);
+  for (const k of ['K-61', 'K-62', 'K-63', 'K-64']) issue(k, 'completed', k === 'K-63' ? 'u-alice' : 'u-owner');
+  derive(cfg); derive(cfg);
+  assert.deepEqual(owed(), ['K-61']);
+  const it = openItems().find((i) => i.kind === 'owed');
+  assert.equal(it.thread, 'o1');
+  process.env.HQ_AGENT = 'triage';
+  try { assert.throws(() => setStatus(it.ref, 'done', { note: 'noted' }), /not told yet/); } finally { delete process.env.HQ_AGENT; }
+  say('o1d', 'u-owner', 'Staging sends mail now, try again', 0, 'o1');
+  derive(cfg);
+  assert.deepEqual(owed(), []);
 });
