@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Claude Code runner: after a compaction a session gets its batching rules back (`src/core/after-compact.mjs`, a SessionStart hook for compaction starts only). The summary dropped them: on one deployment 39% of an agent's turns carried a single tool call before the first compaction and 93% after it, each re-reading the whole context.
 - Task sessions: a task a teammate waits on (`ask:` line) starts at once in slots of its own (`askMax`, 2, beside `max`) and again after `askRepeatMin` (60); before, it waited for a running session to end.
 - Auditor: an audit killed at its session limit kept none of its rulings. `hq audit census` and `hq audit status` now print a time box (the session limit less 20 minutes, from the job's start; the state records the `deadline`). Past it the session stops ruling: `hq audit close --partial` keeps every ruled row (refused while a ruled row would not pass `close`), the unreached rows stay `?`, never ok, and the next census puts them first, marked `carried from <slot>`. The box and the dispatcher's kill timer read one limit (`sessionLimitMin`).
 - Release train: the announcement, the working day before the train, also lists what is merged to the integration branch but not live on production, per owner, checked against the production code instead of task status.

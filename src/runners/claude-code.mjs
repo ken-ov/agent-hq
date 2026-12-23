@@ -14,8 +14,15 @@ import { claudeStreamTrace } from './trace.mjs';
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 const GUARD = resolve(dirname(fileURLToPath(import.meta.url)), '../core/guard.mjs');
-/** The guard hook is passed on every start, so it applies whatever folder the agent works in. */
-export const GUARD_SETTINGS = JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `"${process.execPath}" "${GUARD}"` }] }] } });
+const AFTER_COMPACT = resolve(dirname(fileURLToPath(import.meta.url)), '../core/after-compact.mjs');
+/**
+ * The guard hook is passed on every start, so it applies whatever folder the agent works in. The second hook runs after a
+ * compaction only and prints the batching rules again, which the summary drops (src/core/after-compact.mjs).
+ */
+export const GUARD_SETTINGS = JSON.stringify({ hooks: {
+  PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `"${process.execPath}" "${GUARD}"` }] }],
+  SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: `"${process.execPath}" "${AFTER_COMPACT}"` }] }],
+} });
 
 export default defineRunner({
   id: 'claude-code',
