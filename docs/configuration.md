@@ -41,6 +41,7 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
     "bashMaxOutput": 12000,                // a session's Bash output is cut here: every output is re-read on later turns
     "timeoutMin": 60,                      // a session is killed after this
     "args": ["--permission-mode", "acceptEdits"],   // extra CLI flags (claude-code)
+    "tools": ["Bash", "Read", "Edit", "Write", "Agent", "Skill", "ToolSearch"],   // (claude-code, optional) built-in tools a session starts with; default: the list in src/runners/claude-code.mjs; false = all
     "command": ["codex", "exec", "-"],     // (command runner) argv; prompt on stdin; {agent} {model} replaced
     "askCommand": ["codex", "exec", "-"]   // (command runner, optional) one tool-less call for the outcome judge
   },

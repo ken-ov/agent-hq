@@ -7,6 +7,7 @@
 //             An agent with `taskSessions` also gets one session per todo task (`todo <KEY>` jobs), beside its own run.
 // A session that hits a usage limit stops every start until the reset and its job goes back to the queue; a refused credential
 // holds every start for AUTH_HOLD_MIN. Beside the agents, the outcome judge (judge.mjs) grades finished sessions every judge.everyMin.
+import { BATCH_NOTICE } from './token-rules.mjs';
 import { execSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -252,6 +253,7 @@ export function composePrompt(cfg, agent, reason) {
   const items = triggerItems(agent);
   return [
     PREFLIGHT_NOTICE,
+    BATCH_NOTICE,
     read('playbook/rules/core.md'),
     read('playbook/rules/workflow.md'),
     read('playbook/expectations.md'),

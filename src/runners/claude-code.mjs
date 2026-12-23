@@ -1,6 +1,7 @@
 // Claude Code, headless (`claude -p`). The prompt goes on stdin. HQ_AGENT in the env tells the guard hook
 // (src/core/guard.mjs run as a hook, passed with --settings) which agent this session is, so every tool call is checked against that agent's fences.
-// Options (hq.config.json "runner"): model, args (extra CLI flags, e.g. ["--permission-mode", "acceptEdits"]), bin.
+// Options (hq.config.json "runner"): model, args (extra CLI flags, e.g. ["--permission-mode", "acceptEdits"]), bin,
+// tools (the built-in tools a session starts with; false = all of Claude Code's).
 // An agent with "browser": true starts with --chrome (Claude in Chrome in the owner's signed-in Chrome, works headless), so a
 // browser step (e-signing, a UI check on a test or live site) is the agent's own and never parked on the owner.
 import { dirname, resolve } from 'node:path';
@@ -10,16 +11,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineRunner, spawnWithPrompt, runOnce } from './base.mjs';
 import { claudeStreamTrace } from './trace.mjs';
+import { BATCH_NOTICE } from '../core/token-rules.mjs';
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 const GUARD = resolve(dirname(fileURLToPath(import.meta.url)), '../core/guard.mjs');
 const AFTER_COMPACT = resolve(dirname(fileURLToPath(import.meta.url)), '../core/after-compact.mjs');
 /**
- * The guard hook is passed on every start, so it applies whatever folder the agent works in. The second hook runs after a
- * compaction only and prints the batching rules again, which the summary drops (src/core/after-compact.mjs).
+ * The built-in tools a session starts with. Tool definitions and skill listings are re-read on every turn: with every built-in tool and
+ * the bundled and claude.ai-synced skills a headless session carried 43.9k tokens before its prompt (`claude -p /context`), with this
+ * list and the two skill settings 22.1k. On the deployment this was measured on, agents and their subagents called no other built-in
+ * tool in 30 days (Bash covers search), and no skill but the owner's own. MCP tools, --chrome and the owner's skills are not affected.
+ * `runner.tools` in hq.config.json replaces the list; `false` keeps every tool.
  */
-export const GUARD_SETTINGS = JSON.stringify({ hooks: {
+export const TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Agent', 'Skill', 'ToolSearch', 'SendMessage', 'Monitor', 'WebFetch', 'WebSearch', 'TaskStop', 'ScheduleWakeup', 'ListAgents'];
+export const toolArgs = (tools) => (tools === false ? [] : ['--tools', (Array.isArray(tools) ? tools : TOOLS).join(',')]);
+/**
+ * The guard hook is passed on every start, so it applies whatever folder the agent works in. The second hook runs after a
+ * compaction only and prints the batching rules again, which the summary drops (src/core/after-compact.mjs). The third hands the
+ * batching rule to every subagent: its brief is written by the parent session and it reads no procedure file.
+ */
+export const GUARD_SETTINGS = JSON.stringify({ disableBundledSkills: true, syncClaudeAiSkills: false, hooks: {
+  SubagentStart: [{ hooks: [{ type: 'command', command: `printf '%s' '${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: BATCH_NOTICE } })}'` }] }],
   PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `"${process.execPath}" "${GUARD}"` }] }],
   SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: `"${process.execPath}" "${AFTER_COMPACT}"` }] }],
 } });
@@ -31,7 +44,7 @@ export default defineRunner({
       resumes: true, // start({ resume }) continues that session id (src/core/resume.mjs)
       // stream-json: every tool call and the token use arrive as lines, so the trace sees the whole session, not a 64 KB tail.
       start({ agent, prompt, env, cwd, onLine, resume }) {
-        const args = ['-p', ...(resume ? ['--resume', resume] : []), '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), ...(agent.browser ? ['--chrome'] : []), '--settings', GUARD_SETTINGS,
+        const args = ['-p', ...(resume ? ['--resume', resume] : []), '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), ...(agent.browser ? ['--chrome'] : []), ...toolArgs(options.tools), '--settings', GUARD_SETTINGS,
           '--output-format', 'stream-json', '--verbose', ...(options.args ?? ['--permission-mode', 'acceptEdits'])];
         const trace = claudeStreamTrace();
         // A builder runs its subagents in the foreground: a headless session that ends its turn while a background subagent is still
