@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 export const HOME = mkdtempSync(join(tmpdir(), 'agent-hq-test-'));
 process.env.HQ_HOME = HOME;
+// Its temp folder too, for this process and those it starts: what a test leaves there goes with the home, also when the test fails.
+process.env.TMPDIR = HOME;
 // The home goes when the test process does: 433 of them were left in the temp folder of a machine whose disk was full.
 process.on('exit', () => rmSync(HOME, { recursive: true, force: true }));
 delete process.env.HQ_WEB_PASSWORD;
