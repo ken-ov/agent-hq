@@ -3,6 +3,11 @@
 One spec for every agent: the tracker states, what proves each one, and when a ticket is Done. Agent procedures link here and never
 restate it. The dispatcher puts it in every prompt after `core.md`.
 
+## Is it needed
+- A teammate's "A or B?" is a question, not a spec. Look at what already does the job; "neither, X covers it" is an answer, and no task is made.
+- A task that adds an alarm, alert, digest, team post or recipient has a line `covered: <existing channels checked> -> <what they miss>`.
+  They miss nothing: do not file that part.
+
 ## States
 Todo → In Progress (work started) → Code Review (PR open) → Verified in staging (PR merged to the integration branch, staging serves
 that commit, every check passed there) → Ready for Prod (the prod PR or deploy is queued) → Done. Move the moment a step is proven,
