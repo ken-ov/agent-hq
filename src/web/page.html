@@ -97,7 +97,7 @@ main{max-width:1480px;margin:0 auto;padding:28px clamp(16px,3vw,40px) 56px;displ
 .row .ln{grid-column:2/4;font-size:12.5px;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .row .ln .lb{font-weight:600;margin-right:4px}.row .ln .lb.n{color:var(--blue)}.row .ln .lb.x{color:var(--red)}
 .row .rt{font-size:11.5px;color:var(--faint);white-space:nowrap;padding-top:2px;display:flex;gap:6px;align-items:center}
-.row .more{grid-column:2/4;display:none;font-size:12.5px;color:var(--ink-2);line-height:1.55}
+.row .more{grid-column:2/4;display:none;font-size:13px;color:var(--ink);line-height:1.6;cursor:auto}.row .more .line{font-size:13px;color:var(--ink)}
 .row.open .tt{white-space:normal}.row.open .ln{-webkit-line-clamp:unset}.row.open .more{display:block}
 .r-gold{--rail:var(--gold)}.r-blue{--rail:var(--blue)}.r-green{--rail:var(--green)}.r-red{--rail:var(--red)}.r-violet{--rail:var(--violet)}.r-line{--rail:var(--line)}
 .showmore{font:500 12px var(--sans);color:var(--muted);background:none;border:0;padding:8px 0 4px;cursor:pointer}.showmore:hover{color:var(--ink)}
@@ -332,7 +332,10 @@ const F = (() => { let f = {}; try { f = JSON.parse(localStorage.getItem(STORE) 
 const saveF = () => { try { localStorage.setItem(STORE, JSON.stringify({ view: F.view, days: F.days })); } catch { /* no storage */ } };
 
 let S = null, q = '', gotAt = 0, changedAt = 0, lastBody = '', lastBeat = 0;
-const expanded = new Set(), showAll = new Set(), openDays = new Set([dkey(Date.now())]), gone = new Set();
+// What is open survives a reload of the page: a refresh must not close the rows being read.
+const UI0 = (() => { try { return JSON.parse(sessionStorage.getItem('agents-board-ui') || '{}'); } catch { return {}; } })();
+const expanded = new Set(UI0.expanded || []), showAll = new Set(UI0.showAll || []), openDays = new Set([dkey(Date.now()), ...(UI0.openDays || [])]), gone = new Set();
+const saveUI = () => { try { sessionStorage.setItem('agents-board-ui', JSON.stringify({ expanded: [...expanded], showAll: [...showAll], openDays: [...openDays] })); } catch { /* private mode */ } };
 const failed = new Map(); // item id -> why the owner's last action on it was not saved (shown on the row until the next try)
 // What just changed between two snapshots: 's:<session>' / 'a:<agent>' / 'hold' / 'nav' -> ok | warn | bad, shown for a moment.
 const FL = new Map();
@@ -752,7 +755,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.activeElement === $('#q')) { $('#q').value = ''; q = ''; $('#q').blur(); render(); }
 });
 $('#refresh').addEventListener('click', async (e) => { const b = e.currentTarget; b.classList.add('spin'); await reload(); b.classList.remove('spin'); });
-document.addEventListener('toggle', (e) => { const d = e.target; if (d.matches?.('.dayrow') && !q) d.open ? openDays.add(d.dataset.day) : openDays.delete(d.dataset.day); }, true);
+document.addEventListener('toggle', (e) => { const d = e.target; if (d.matches?.('.dayrow') && !q) { d.open ? openDays.add(d.dataset.day) : openDays.delete(d.dataset.day); saveUI(); } }, true);
 document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-close]') || e.target.id === 'scrim') { closeDrawer(); return; }
   const ss = e.target.closest('[data-sess]'); if (ss) { e.stopPropagation(); openSession(ss.dataset.sess); return; }
@@ -771,8 +774,8 @@ document.addEventListener('click', async (e) => {
   const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
   const dy = e.target.closest('[data-days]'); if (dy) { F.days = Number(dy.dataset.days); saveF(); render(); return; }
   const st = e.target.closest('[data-stage]'); if (st) { F.stage = st.dataset.stage || null; if (F.view !== 'tasks') go('tasks'); else render(); return; }
-  const more = e.target.closest('[data-more]'); if (more) { showAll.add(more.dataset.more); render(); return; }
-  const r = e.target.closest('.row'); if (r && !e.target.closest('a,button')) { const id = r.dataset.row; expanded.has(id) ? expanded.delete(id) : expanded.add(id); r.classList.toggle('open'); }
+  const more = e.target.closest('[data-more]'); if (more) { showAll.add(more.dataset.more); saveUI(); render(); return; }
+  const r = e.target.closest('.row'); if (r && !e.target.closest('a,button') && !String(getSelection()).trim()) { const id = r.dataset.row; expanded.has(id) ? expanded.delete(id) : expanded.add(id); saveUI(); r.classList.toggle('open'); }
 });
 </script>
 </body>
