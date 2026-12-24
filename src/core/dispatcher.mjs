@@ -27,6 +27,7 @@ import { liveReport, idleNoBlocker } from './team-activity.mjs';
 import { backlogOrder, lowTodo } from './backlog.mjs';
 import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
 import { probeMcp, MCP_EVERY_MIN } from './mcp-health.mjs';
+import { guardTestMemory } from './test-guard.mjs';
 // A write to the sessions table never stops an agent.
 const safe = (fn) => { try { return fn(); } catch { return undefined; } };
 
@@ -431,6 +432,8 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
   async function tick() {
     if (stopped()) return { stopped: true };
     recover();
+    // Test runs the sessions start (jest, next build) are stopped before they exhaust the machine's memory (test-guard.mjs).
+    guardTestMemory(log);
     syncing ??= sync().finally(() => { syncing = null; });
     const synced = await syncing;
     // A rule that throws leaves the inbox as it was (stale, not emptied): the agents still plan and start on what is known.
