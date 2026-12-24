@@ -392,6 +392,24 @@ test('a task live on production whose only brake is a stuck line gets a session 
   assert.deepEqual(todoKeys(agent), ['LV-6'], 'a session that could not close it is not repeated before repeatMin');
 });
 
+test('a parked task is looked at again: on the day its line names, else a week after anyone last touched it', () => {
+  init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const day = (n) => new Date(Date.now() + n * 864e5); const iso = (n) => day(n).toISOString().slice(0, 10);
+  const task = (key, body, status = 'blocked', owner = 'parker') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: ${owner}\n${body}\n`);
+  task('PK-1', `parked: ${iso(-1)}, closes on the first error line in the test log`); task('PK-2', `stuck: the launch\nparked: ${iso(-1)}, launch on ${iso(30)}`);
+  task('PK-3', 'parked: the vendor owes the contract', 'done'); task('PK-4', 'parked: the vendor owes the contract', 'blocked', 'someone-else');
+  const agent = { id: 'parker', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 9 } };
+  assert.deepEqual(todoKeys(agent, day(6)), [], 'inside the week it is left alone');
+  assert.deepEqual(todoKeys(agent, day(8)), ['PK-1'], 'a line that names a later day waits for that day');
+  assert.deepEqual(todoKeys(agent, day(31)).sort(), ['PK-1', 'PK-2']);
+  const cfg = { ...base, agents: [agent] };
+  assert.match(composePrompt(cfg, agent, 'todo PK-1'), /PARKED: PK-1 waits \(.*first error line in the test log\)/);
+  assert.doesNotMatch(composePrompt(cfg, agent, 'todo PK-3'), /PARKED: PK-3/);
+  const at = day(7.5).toISOString();
+  run("INSERT INTO jobs (agent, reason, status, created, started, ended) VALUES ('parker', 'todo PK-1', 'done', ?, ?, ?)", at, at, at);
+  assert.deepEqual(todoKeys(agent, day(8)), [], 'a look that changed nothing is not repeated within the week');
+});
+
 test('no todo task left: backlog tasks start by project, then milestone; a due todo goes first, the todo of a low project waits, a dropped task is resumed, work in progress caps it', () => {
   init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
   const task = (key, status = 'todo', body = '') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: backlogger\n${body}\n`);

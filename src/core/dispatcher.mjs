@@ -137,6 +137,15 @@ function tasks() {
 }
 /** Pure: live on production, not closed, and only a stuck line in the way: a session closes it, or parks it with who owes what. */
 const toClose = (t, now) => Boolean(t.live && t.stuck) && t.stage !== 'done' && !t.parked && !watching(t, now);
+/** A parked task is looked at again this many days after its file or its session last moved, or on the later day its line names. */
+export const PARKED_LOOK_DAYS = 7;
+/** Pure: is the look due? What it waits for can happen with nobody told (FN 2026-12-24: 80 minutes after the last check, unseen for 3 days). */
+export function parkedDue(t, seenAt, now = Date.now()) {
+  if (!t?.parked || t.stage === 'done') return false;
+  const last = Math.max(t.mtime, Date.parse(seenAt ?? '') || 0); const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const named = (t.parked.match(/\b20\d\d-\d\d-\d\d\b/g) ?? []).filter((d) => d > day(last)).sort()[0];
+  return named ? named <= day(now) : now - last >= PARKED_LOOK_DAYS * 864e5;
+}
 /** The todo tasks of this agent that get a session now: its own or unowned, not stuck, not claimed by anyone else, oldest first. */
 export const STUCK_MAX_DAYS = 7;
 /**
@@ -187,6 +196,8 @@ export function todoKeys(agent, d = new Date()) {
   const first = dueTodo(capped, seen, { now: d.getTime(), busy: live, free, repeatMin: opt.repeatMin });
   // Live and only stuck: the close needs one session, not the 7-day cap (FN 2026-12-24: live a day, open until the owner asked).
   first.push(...dueTodo(mine.filter((t) => toClose(t, d.getTime()) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && !first.includes(t.key)).map((t) => t.key),
+    seen, { now: d.getTime(), busy: live, free: free - first.length, repeatMin: opt.repeatMin }));
+  first.push(...dueTodo(mine.filter((t) => parkedDue(t, seen[t.key], d.getTime()) && !watching(t, d.getTime()) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && !first.includes(t.key)).map((t) => t.key),
     seen, { now: d.getTime(), busy: live, free: free - first.length, repeatMin: opt.repeatMin }));
   const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: lane ? opt.askMax - liveAsks : free - first.length, repeatMin: lane ? opt.askRepeatMin : opt.repeatMin });
   const shared = lane ? 0 : second.length; // the plain slots the asks took
@@ -259,6 +270,12 @@ export function closeLine(key, now = Date.now()) {
   return t && toClose(t, now) ? `- CLOSE: ${key} is live on production (${t.live}) and only its \`stuck:\` line keeps it open. Finish what is left of our own work, check production now, then close it with that evidence. A check only someone outside the team can make does not hold it: leave that box open and name its owner in the closing comment. It truly cannot close -> \`parked: <date>, <who owes what>\`.\n` : '';
 }
 
+/** A parked task: the session looks whether what it waits for has happened. */
+export function parkedLine(key) {
+  const t = tasks().find((x) => x.key === key);
+  return t?.parked && t.stage !== 'done' ? `- PARKED: ${key} waits (${t.parked}). Look at the real source (the log, the tracker, the thread, production) whether that has happened. It has -> remove the \`parked:\` line and finish the task. It has not -> write what you checked in the task file, keep the line, and end; nobody is messaged for it.\n` : '';
+}
+
 /** A task that answers a teammate's ask (`ask:` line): the session builds it to the test environment and answers in that thread. */
 export function askLine(key) {
   const ask = tasks().find((x) => x.key === key)?.ask;
@@ -277,7 +294,7 @@ export function twinLine(key) {
 /** What the session of a task stuck past the cap is told: it ends with the task decided. */
 export function unstickLine(agent, key, d = new Date()) {
   const days = overStuck(agent, d).find((o) => o.key === key)?.days;
-  return days ? `\n- UNSTICK: ${key} has been stuck ${days} days; the cap is ${STUCK_MAX_DAYS}. This run ends with it DECIDED, by you; the owner is not asked. Take the first that fits: (1) built already under another key -> close it as a duplicate with the evidence; (2) it waits on a question or a choice -> answer it yourself: the safe, reversible default, build it, write "decided by ${agent.id}: <what>, because <evidence>; to reverse: <how>" in the task file and remove the \`stuck:\` line; (3) part of it can ship without the blocker -> ship that part, close this task on it and open a task for the rest that names who owes what; (4) nothing can move without someone outside (a person, money, a contract, a date) -> park it: set \`status: blocked\` and add a line \`parked: <date>, <who owes what, since when>\`; it leaves the stuck clock and comes back when that line is removed. Never decided alone, so they are (4): spending money, a contract others built on, deleting data, a message to a real person, access between tenants.` : '';
+  return days ? `\n- UNSTICK: ${key} has been stuck ${days} days; the cap is ${STUCK_MAX_DAYS}. This run ends with it DECIDED, by you; the owner is not asked. Take the first that fits: (1) built already under another key -> close it as a duplicate with the evidence; (2) it waits on a question or a choice -> answer it yourself: the safe, reversible default, build it, write "decided by ${agent.id}: <what>, because <evidence>; to reverse: <how>" in the task file and remove the \`stuck:\` line; (3) part of it can ship without the blocker -> ship that part, close this task on it and open a task for the rest that names who owes what; (4) nothing can move without someone outside (a person, money, a contract, a date) -> park it: set \`status: blocked\` and add a line \`parked: <date>, <who owes what, since when>\`; it leaves the stuck clock and is looked at again after ${PARKED_LOOK_DAYS} days, or on a later day the line names. Never decided alone, so they are (4): spending money, a contract others built on, deleting data, a message to a real person, access between tenants.` : '';
 }
 
 /** The prompt: core rules + expectations + the agent's procedure + why it runs + the brief + the trigger items. */
@@ -297,7 +314,7 @@ export function composePrompt(cfg, agent, reason) {
     // A task session is not sent the expectations marked for an agent's own run (probes, the digest, the measuring): one line names each.
     forRun(read('playbook/expectations.md'), runTags({ keyed: Boolean(taskJob(reason)) }), 'playbook/expectations.md'),
     procedure,
-    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + resumeLine(taskJob(reason)) + freedLine(taskJob(reason)) + closeLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
+    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + resumeLine(taskJob(reason)) + freedLine(taskJob(reason)) + closeLine(taskJob(reason)) + parkedLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id, task: Boolean(taskJob(reason)) })}`,
     items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');
