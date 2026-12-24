@@ -97,8 +97,11 @@ main{max-width:1480px;margin:0 auto;padding:28px clamp(16px,3vw,40px) 56px;displ
 .row .ln{grid-column:2/4;font-size:12.5px;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .row .ln .lb{font-weight:600;margin-right:4px}.row .ln .lb.n{color:var(--blue)}.row .ln .lb.x{color:var(--red)}
 .row .rt{font-size:11.5px;color:var(--faint);white-space:nowrap;padding-top:2px;display:flex;gap:6px;align-items:center}
-.row .more{grid-column:2/4;display:none;font-size:13px;color:var(--ink);line-height:1.6;cursor:auto}.row .more .line{font-size:13px;color:var(--ink)}
-.row.open .tt{white-space:normal}.row.open .ln{-webkit-line-clamp:unset}.row.open .more{display:block}
+.row.open{background:var(--raise);box-shadow:inset 0 0 0 1px var(--line)}
+.row .more{grid-column:2/4;display:grid;grid-template-rows:0fr;margin-top:-4px;opacity:0;visibility:hidden;font-size:13px;color:var(--ink);line-height:1.6;cursor:auto;transition:grid-template-rows .26s cubic-bezier(.2,.8,.2,1),margin-top .26s cubic-bezier(.2,.8,.2,1),opacity .18s ease,visibility 0s .26s}
+.row .mi{min-height:0;overflow:hidden}.row .md{padding:12px 2px 4px;border-top:1px solid var(--line)}.row .md:empty{display:none}
+.row.open .more{grid-template-rows:1fr;margin-top:6px;opacity:1;visibility:visible;transition:grid-template-rows .26s cubic-bezier(.2,.8,.2,1),margin-top .26s cubic-bezier(.2,.8,.2,1),opacity .22s ease .06s,visibility 0s}.row .more .line{font-size:13px;color:var(--ink)}
+.row.open .tt{white-space:normal}.row.open .ln{-webkit-line-clamp:unset}
 .r-gold{--rail:var(--gold)}.r-blue{--rail:var(--blue)}.r-green{--rail:var(--green)}.r-red{--rail:var(--red)}.r-violet{--rail:var(--violet)}.r-line{--rail:var(--line)}
 .showmore{font:500 12px var(--sans);color:var(--muted);background:none;border:0;padding:8px 0 4px;cursor:pointer}.showmore:hover{color:var(--ink)}
 .chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -112,7 +115,8 @@ main{max-width:1480px;margin:0 auto;padding:28px clamp(16px,3vw,40px) 56px;displ
 .trow .c{font-size:12px;line-height:1.4;color:var(--ink-2);min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .trow .c-stage{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.trow .c-age{color:var(--faint);text-align:right;white-space:nowrap}
 .trow .c-why{color:var(--red)}
-.trow .more{grid-column:2/-1}.trow.open .c{display:block;-webkit-line-clamp:unset}
+.trow .more{grid-column:2/-1}.trow.open .tt{-webkit-line-clamp:unset}
+.trow :is(.c-why,.c-next){transition:opacity .18s ease,visibility 0s}.trow.open :is(.c-why,.c-next){opacity:0;visibility:hidden;transition:opacity .18s ease,visibility 0s .18s}
 @container (max-width:760px){
   .thead{display:none}
   .trow{grid-template-columns:auto minmax(0,1fr)}
@@ -121,6 +125,7 @@ main{max-width:1480px;margin:0 auto;padding:28px clamp(16px,3vw,40px) 56px;displ
   .trow .c::before{content:attr(data-l);font-weight:600;color:var(--faint);margin-right:6px;font-size:11px}
   .trow .c-stage{flex-direction:row;flex-wrap:wrap;align-items:center}.trow .c-age{text-align:left}
   .trow .more{grid-column:1/-1}
+  .trow.open :is(.c-why,.c-next){display:none}
 }
 /* pipeline card */
 .pipe{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px 16px 12px;min-width:0}
@@ -357,7 +362,7 @@ function noteChanges(prev, next) {
 // ---------- building blocks ----------
 function row({ id, key, link, title, line = '', label = '', labelCls = '', rail = 'line', right = '', more = '', extra = '', cls = '' }) {
   const k = key == null ? '<span class="k"></span>' : safeUrl(link) ? `<a class="k" href="${esc(link)}" target="_blank" rel="noopener">${esc(key)}</a>` : `<span class="k">${esc(key)}</span>`;
-  return `<div class="row r-${rail}${expanded.has(id) ? ' open' : ''}${cls}" data-row="${esc(id)}">${k}<div class="tt">${txt(title)}</div><div class="rt">${right}</div>${line ? `<div class="ln">${label ? `<span class="lb ${labelCls}">${label}</span>` : ''}${rich(line)}</div>` : ''}${extra}<div class="more">${more}</div></div>`;
+  return `<div class="row r-${rail}${expanded.has(id) ? ' open' : ''}${cls}" data-row="${esc(id)}">${k}<div class="tt">${txt(title)}</div><div class="rt">${right}</div>${line ? `<div class="ln">${label ? `<span class="lb ${labelCls}">${label}</span>` : ''}${rich(line)}</div>` : ''}${extra}<div class="more"><div class="mi"><div class="md">${more}</div></div></div></div>`;
 }
 function group(id, title, rows, limit = 4, head = '') {
   if (!rows.length) return '';
@@ -391,11 +396,12 @@ function taskRow(t) {
   const cell = (label, inner, cls = '') => `<div class="c ${cls}" data-l="${label}">${inner}</div>`;
   const a = ago(t.mtime);
   const k = safeUrl(t.link) ? `<a class="k" href="${esc(t.link)}" target="_blank" rel="noopener">${esc(t.key)}</a>` : `<span class="k">${esc(t.key)}</span>`;
-  const more = `${(t.done ?? []).slice(0, 4).map((l) => `<div class="line">${rich(l)}</div>`).join('')}${sessChips(t.key)}<div class="links">${safeUrl(t.link) ? `<a href="${esc(t.link)}" target="_blank" rel="noopener">${esc(shortUrl(t.link))}</a>` : ''}<span>status: ${esc(t.status)}</span></div>`;
+  // An open row hides the Stuck and Next cells, so the detail carries both in full.
+  const more = `${t.stuck ? `<div class="line"><b style="color:var(--red)">Stuck</b> ${rich(t.stuck)}</div>` : ''}${t.next ? `<div class="line"><b>Next</b> ${rich(t.next)}</div>` : ''}${(t.done ?? []).slice(0, 4).map((l) => `<div class="line">${rich(l)}</div>`).join('')}${sessChips(t.key)}<div class="links">${safeUrl(t.link) ? `<a href="${esc(t.link)}" target="_blank" rel="noopener">${esc(shortUrl(t.link))}</a>` : ''}<span>status: ${esc(t.status)}</span></div>`;
   return `<div class="row trow r-${STAGE[t.stage]?.[1] ?? 'line'}${expanded.has(id) ? ' open' : ''}" data-row="${esc(id)}">${k}<div class="tt">${txt(t.title)}</div>`
     + cell('Stage', stageTag(t.stage) + sessTag(t.key), 'c-stage') + cell('Owner', esc(t.owner || '—'))
-    + cell('Stuck', t.stuck ? rich(t.stuck) : '', 'c-why') + cell('Next', t.next ? rich(t.next) : '')
-    + cell('Age', a === 'now' ? 'today' : esc(a), 'c-age') + `<div class="more">${more}</div></div>`;
+    + cell('Stuck', t.stuck ? rich(t.stuck) : '', 'c-why') + cell('Next', t.next ? rich(t.next) : '', 'c-next')
+    + cell('Age', a === 'now' ? 'today' : esc(a), 'c-age') + `<div class="more"><div class="mi"><div class="md">${more}</div></div></div></div>`;
 }
 const redoRow = (r) => row({ id: `rd:${r.id}`, key: r.id, title: r.what, rail: 'gold', right: `<span class="tag t-gold">→ ${esc(r.to)}</span>`, more: `<div class="line">${rich(r.what)}</div><div class="links"><span>sent back to ${esc(r.to)}</span><span>${esc(r.status)}</span></div>` });
 
