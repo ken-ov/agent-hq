@@ -24,7 +24,7 @@ const AFTER_COMPACT = resolve(dirname(fileURLToPath(import.meta.url)), '../core/
  * tool in 30 days (Bash covers search), and no skill but the owner's own. MCP tools, --chrome and the owner's skills are not affected.
  * `runner.tools` in hq.config.json replaces the list; `false` keeps every tool.
  */
-export const TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Agent', 'Skill', 'ToolSearch', 'SendMessage', 'Monitor', 'WebFetch', 'WebSearch', 'TaskStop', 'ScheduleWakeup', 'ListAgents'];
+export const TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Agent', 'Skill', 'ToolSearch', 'SendMessage', 'Monitor', 'WebFetch', 'WebSearch', 'TaskStop', 'ListAgents'];
 export const toolArgs = (tools) => (tools === false ? [] : ['--tools', (Array.isArray(tools) ? tools : TOOLS).join(',')]);
 /**
  * The guard hook is passed on every start, so it applies whatever folder the agent works in. The second hook runs after a
