@@ -58,6 +58,14 @@ test('open alerts and person mail open items; no-reply mail does not', () => {
   assert.ok(!refs().includes('alert:demo:E-1'));
 });
 
+test('mail from a listed test environment (adapters.gmail.testSenders) opens no item', () => {
+  s.message({ kind: 'mail', id: 't1', author: 'App <accounts@app-test.example.com>', text: 'Verify your email', unread: true, at: minutesAgo(3) });
+  s.message({ kind: 'mail', id: 't2', author: 'pat@example.com', text: 'question', unread: true, at: minutesAgo(3) });
+  derive({ ...cfg, adapters: { ...cfg.adapters, gmail: { testSenders: ['app-test.example.com'] } } });
+  assert.ok(!refs().includes('mail:demo:t1'));
+  assert.ok(refs().includes('mail:demo:t2'));
+});
+
 test('a finished task whose thread was promised news opens an owed item until the thread is told', () => {
   const say = (id, author, text, ago, thread, channel = '#team') => s.message({ id, channel, thread, author, text, at: minutesAgo(ago) });
   const issue = (key, stateType, assignee = 'u-owner') => s.issue({ key, title: key, state: stateType, stateType, assignee, createdAt: minutesAgo(500), updatedAt: minutesAgo(1) });

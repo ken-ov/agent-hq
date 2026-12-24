@@ -192,8 +192,11 @@ export const RULES = {
    * security alert, a failed payment and a vendor's answer to the owner's own ticket come from such addresses too.
    */
   mail(cfg, since) {
+    // Sign-up and reset mail of your own test environments (adapters.gmail.testSenders, domains) is nothing to act on.
+    const test = (cfg.adapters?.gmail?.testSenders ?? []).map((d) => d.toLowerCase());
+    const fromTest = (a) => { const domain = /@([^@>\s]+)>?\s*$/.exec(a)?.[1]?.toLowerCase(); return test.some((d) => domain === d || domain?.endsWith(`.${d}`)); };
     return all(`SELECT * FROM messages WHERE kind = 'mail' AND unread = 1 AND at > ?`, since)
-      .filter((m) => !/mailer-daemon/i.test(m.author ?? ''))
+      .filter((m) => !/mailer-daemon/i.test(m.author ?? '') && !fromTest(m.author ?? ''))
       .map((m) => {
         const auto = /no-?reply|notifications?@/i.test(m.author ?? '');
         return { ref: `mail:${m.source}:${m.id}`, role: 'pm', kind: 'mail', source: m.source, who: m.author_name ?? m.author, summary: m.text, link: m.url, at: m.at, thread: m.thread,
