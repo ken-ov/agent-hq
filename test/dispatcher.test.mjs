@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadConfig, HOME } from '../src/core/config.mjs';
 import { sinkFor } from '../src/core/sink.mjs';
-import { createDispatcher, reasonFor, inHours, composePrompt, dueTodo, taskJob, todoKeys, overStuck } from '../src/core/dispatcher.mjs';
+import { createDispatcher, reasonFor, inHours, composePrompt, dueTodo, taskJob, todoKeys, overStuck, closeLine } from '../src/core/dispatcher.mjs';
 import { get, all, kv, run } from '../src/core/store.mjs';
 import { init, logRun, redoAdd } from '../src/core/workspace.mjs';
 import { claim, claims } from '../src/core/board.mjs';
@@ -390,6 +390,28 @@ test('a task live on production whose only brake is a stuck line gets a session 
   assert.doesNotMatch(composePrompt(cfg, agent, 'todo LV-2'), /CLOSE: LV-2/);
   run("INSERT INTO jobs (agent, reason, status, created, started, ended) VALUES ('closer', 'todo LV-1', 'done', ?, ?, ?)", minutesAgo(30), minutesAgo(30), minutesAgo(30));
   assert.deepEqual(todoKeys(agent), ['LV-6'], 'a session that could not close it is not repeated before repeatMin');
+});
+
+test('a task whose own production PR merged a day ago is closed even when no session wrote it down; a named blocker, a fresh merge or file, a parked or watched task stays', async () => {
+  init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const { kv } = await import('../src/core/store.mjs'); const { prodMerges, readProdMerges } = await import('../src/core/done-gate.mjs');
+  const now = new Date(Date.now() + 2 * 864e5); const iso = (h) => new Date(now.getTime() - h * 36e5).toISOString();
+  const task = (key, status, body = '') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: drifter\nlink: https://github.com/o/api/pull/1\n${body}\n`);
+  task('DR-1', 'review'); task('DR-2', 'review', 'stuck: a customer has to look'); task('DR-3', 'review', 'stuck: needs DR-90 first'); task('DR-4', 'review', 'parked: the contract');
+  task('DR-5', 'review'); task('DR-6', 'done'); task('DR-7', 'review', 'watch-until: 2099-01-01T00:00:00Z'); task('DR-8', 'review');
+  const at = { pr: 'api#12', at: iso(30) };
+  kv('prod-merges', JSON.stringify({ 'DR-1': at, 'DR-2': at, 'DR-3': at, 'DR-4': at, 'DR-5': { pr: 'api#13', at: iso(3) }, 'DR-6': at, 'DR-7': at }));
+  const agent = { id: 'drifter', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 9 } };
+  try {
+    assert.deepEqual(todoKeys(agent, now).sort(), ['DR-1', 'DR-2']);
+    assert.deepEqual(todoKeys(agent), [], 'a task file somebody just wrote is left alone');
+    assert.match(closeLine('DR-1', now.getTime()), /CLOSE: DR-1 is live on production \(api#12, .*only its status, behind that merge/);
+  } finally { kv('prod-merges', '{}'); }
+  const pr = (o) => ({ repo: 'api', number: 1, state: 'MERGED', mergedAt: iso(30), title: 'fix: x (DR-1)', headRefName: 'x', ...o });
+  assert.deepEqual(prodMerges([pr(), pr({ number: 2, mergedAt: iso(20) }), pr({ number: 3, title: 'fix: y', headRefName: 'fix/dr-2-y' }), pr({ number: 4, title: 'a (DR-3)' }), pr({ number: 5, title: 'b (DR-3)', state: 'OPEN', mergedAt: null }),
+    pr({ number: 6, title: 'chore(main): release 1.2.0 (DR-9)' }), pr({ number: 7, title: 'old (DR-8)', mergedAt: iso(24 * 40) }), pr({ number: 8, title: 'c (DR-7)', state: 'CLOSED', mergedAt: null })], now.getTime()),
+  { 'DR-1': { pr: 'api#2', at: iso(20) }, 'DR-2': { pr: 'api#3', at: iso(30) } });
+  await assert.rejects(readProdMerges({ owner: 'o', prodBranches: { api: 'main', web: 'main' } }, async (r) => { if (r === 'web') throw new Error('down'); return []; }), /down/);
 });
 
 test('a parked task is looked at again: on the day its line names, else a week after anyone last touched it', () => {

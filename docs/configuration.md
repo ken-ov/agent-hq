@@ -139,4 +139,5 @@ Every finished model session (not idle gate checks) gets one verdict from a sepa
 `"doneGate": { "owner": "<github org>", "stateIds": ["<tracker Done state id>"], "prodBranches": { "<repo>": "main" } }` turns on the
 Done gate (`src/core/done-gate.mjs`): a tracker move to Done (MCP `update_issue` or a shell `issueUpdate` mutation) is refused while a
 merged PR of the ticket sits on a non-prod branch of a listed repo with no prod-branch twin or merge carrying it. A change meant for
-staging alone closes once `workspace/tasks/<KEY>.md` has `rc-only: <why>`. Off when absent.
+staging alone closes once `workspace/tasks/<KEY>.md` has `rc-only: <why>`. Off when absent. With it on, the merged production PRs are
+also read every 30 minutes (`gh`), and a task left open a day after its own merged gets a session that closes it (`taskSessions`).

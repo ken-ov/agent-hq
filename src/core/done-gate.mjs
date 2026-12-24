@@ -4,7 +4,8 @@
 // for staging alone) may close there. Off unless hq.config.json has `doneGate` (FN 2026-12-11: a ticket went Done with every PR on rc).
 //
 //   "doneGate": { "owner": "acme", "stateIds": ["<Done state id>"], "prodBranches": { "api": "master", "web": "main" } }
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ws } from './workspace.mjs';
@@ -62,4 +63,31 @@ export function doneMoveKey(gate, tool, input = {}) {
     if (/\bissueUpdate\b/.test(cmd) && /\bmutation\b/.test(cmd) && ids.some((id) => cmd.includes(id))) return cmd.match(KEY_RE)?.[0] ?? '';
   }
   return null;
+}
+
+/** How often the merged production PRs are read, and how many days back. */
+export const PROD_MERGES_EVERY_MIN = 30;
+const PROD_MERGES_DAYS = 30;
+
+/**
+ * Pure: prod-branch PRs [{ repo, number, title, headRefName, state, mergedAt }] -> { KEY: { pr, at } }, the newest merge per ticket the
+ * title or branch names. A ticket with a prod PR still open is left out (its work is not all merged), a release PR names no ticket.
+ */
+export function prodMerges(rows = [], now = Date.now()) {
+  const out = {}; const open = new Set();
+  for (const r of rows) {
+    if (RELEASE_PR.test(r.title ?? '')) continue;
+    const keys = `${r.title ?? ''} ${String(r.headRefName ?? '').toUpperCase()}`.match(new RegExp(KEY_RE, 'g')) ?? [];
+    for (const k of new Set(keys)) {
+      if (/^open$/i.test(r.state)) open.add(k);
+      else if (r.mergedAt && now - Date.parse(r.mergedAt) <= PROD_MERGES_DAYS * 864e5 && !(out[k]?.at >= r.mergedAt)) out[k] = { pr: `${r.repo}#${r.number}`, at: r.mergedAt };
+    }
+  }
+  return Object.fromEntries(Object.entries(out).filter(([k]) => !open.has(k)));
+}
+
+/** The merged production PRs of every `doneGate.prodBranches` repo, from GitHub. One unreadable repo fails the read: half a picture is not used. */
+export async function readProdMerges(gate, list = async (repo, base) => JSON.parse((await promisify(execFile)('gh', ['pr', 'list', '--repo', `${gate.owner}/${repo}`, '--base', base, '--state', 'all', '--limit', '100', '--json', 'number,title,headRefName,state,mergedAt'], { timeout: 60e3, maxBuffer: 8e6 })).stdout)) {
+  const rows = await Promise.all(Object.entries(gate.prodBranches ?? {}).map(async ([repo, base]) => (await list(repo, base)).map((r) => ({ ...r, repo }))));
+  return prodMerges(rows.flat());
 }

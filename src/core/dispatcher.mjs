@@ -28,6 +28,7 @@ import { liveReport, idleNoBlocker } from './team-activity.mjs';
 import { backlogOrder, lowTodo, offProject } from './backlog.mjs';
 import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
 import { probeMcp, MCP_EVERY_MIN } from './mcp-health.mjs';
+import { readProdMerges, PROD_MERGES_EVERY_MIN } from './done-gate.mjs';
 import { guardTestMemory } from './test-guard.mjs';
 // A write to the sessions table never stops an agent.
 const safe = (fn) => { try { return fn(); } catch { return undefined; } };
@@ -128,15 +129,26 @@ export function dueTodo(keys = [], seen = {}, { now = Date.now(), busy = [], fre
   return keys.map((k, i) => ({ k, i })).filter(({ k }) => !busy.includes(k) && now - last(k) >= repeatMin * 60e3)
     .sort((a, b) => (ranked ? 0 : last(a.k) - last(b.k)) || a.i - b.i).slice(0, Math.max(0, free)).map(({ k }) => k);
 }
-/** The task files, a stuck line whose blocker is closed read as gone: `freed` = that key (workspace.mjs spentStuck). A parked task stays as it is. */
-function tasks() {
-  const files = taskFiles();
-  if (!files.some((t) => t.stuck && !t.parked)) return files;
-  const closed = new Set(all("SELECT key FROM issues WHERE state_type IN ('completed', 'canceled', 'duplicate')").map((i) => i.key));
-  return files.map((t) => { const freed = t.parked ? null : spentStuck(t, closed); return freed ? { ...t, stuck: '', freed } : t; });
+/** A production PR merged this long ago on a task nobody touched since: its status is behind the facts. */
+export const DRIFT_HOURS = 24;
+/**
+ * Pure: the task with `live` read from its merged production PR when no session wrote the line (FN 2026-12-24: every close rule trusted
+ * a line some session had to remember). A blocker that names another ticket, a parked task and a fresh merge or file stay as they are.
+ */
+export function withLive(t, merged, now = Date.now()) {
+  if (t.live || !merged || t.stage === 'done' || t.parked || now - Date.parse(merged.at) < DRIFT_HOURS * 36e5 || now - t.mtime < DRIFT_HOURS * 36e5) return t;
+  if ((t.stuck.match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).some((k) => k !== t.key)) return t;
+  return { ...t, live: `${merged.pr}, ${merged.at.slice(0, 10)}`, drift: true };
 }
-/** Pure: live on production, not closed, and only a stuck line in the way: a session closes it, or parks it with who owes what. */
-const toClose = (t, now) => Boolean(t.live && t.stuck) && t.stage !== 'done' && !t.parked && !watching(t, now);
+/** The task files, a stuck line whose blocker is closed read as gone: `freed` = that key (workspace.mjs spentStuck). A parked task stays as it is. */
+function tasks(now = Date.now()) {
+  const merged = JSON.parse(kv('prod-merges') ?? '{}');
+  const files = taskFiles();
+  const closed = files.some((t) => t.stuck && !t.parked) ? new Set(all("SELECT key FROM issues WHERE state_type IN ('completed', 'canceled', 'duplicate')").map((i) => i.key)) : new Set();
+  return files.map((t) => { const freed = t.parked ? null : spentStuck(t, closed); return withLive(freed ? { ...t, stuck: '', freed } : t, merged[t.key], now); });
+}
+/** Pure: live on production, not closed, and only a stuck line or a forgotten status in the way: a session closes it, or parks it with who owes what. */
+const toClose = (t, now) => Boolean(t.live && (t.stuck || t.drift)) && t.stage !== 'done' && !t.parked && !watching(t, now);
 /** A parked task is looked at again this many days after its file or its session last moved, or on the later day its line names. */
 export const PARKED_LOOK_DAYS = 7;
 /** Pure: is the look due? What it waits for can happen with nobody told (FN 2026-12-24: 80 minutes after the last check, unseen for 3 days). */
@@ -180,7 +192,7 @@ export function todoKeys(agent, d = new Date()) {
   const off = new Set(issues.filter((i) => offProject(i.plan)).map((i) => i.key)); // a planned or canceled project: not worked (backlog.mjs offProject)
   const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k) && !off.has(k)); // past the stuck cap: first in line, to be decided
   const inBacklog = new Set(issues.filter((i) => i.state_type === 'backlog' || (opt.backlogWip > 0 && lowTodo(i.plan))).map((i) => i.key));
-  const mine = tasks().filter((t) => !off.has(t.key));
+  const mine = tasks(d.getTime()).filter((t) => !off.has(t.key));
   const open = mine.filter((t) => t.stage === 'todo' && !watching(t, d.getTime()) && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
   const todo = open.filter((t) => !inBacklog.has(t.key)).map((t) => t.key);
   // A teammate waits on a task with an `ask:` line: it goes right after the capped keys. Filed and left in the plain todo order,
@@ -266,8 +278,8 @@ export function freedLine(key) {
 
 /** A task that is live and only stuck: the session closes it. */
 export function closeLine(key, now = Date.now()) {
-  const t = tasks().find((x) => x.key === key);
-  return t && toClose(t, now) ? `- CLOSE: ${key} is live on production (${t.live}) and only its \`stuck:\` line keeps it open. Finish what is left of our own work, check production now, then close it with that evidence. A check only someone outside the team can make does not hold it: leave that box open and name its owner in the closing comment. It truly cannot close -> \`parked: <date>, <who owes what>\`.\n` : '';
+  const t = tasks(now).find((x) => x.key === key);
+  return t && toClose(t, now) ? `- CLOSE: ${key} is live on production (${t.live}) and only ${t.drift ? 'its status, behind that merge,' : 'its \`stuck:\` line'} keeps it open. ${t.drift ? 'The merged PR may be only part of it: read the open done criteria first. ' : ''}Finish what is left of our own work, check production now, then close it with that evidence. A check only someone outside the team can make does not hold it: leave that box open and name its owner in the closing comment. It truly cannot close -> \`parked: <date>, <who owes what>\`.\n` : '';
 }
 
 /** A parked task: the session looks whether what it waits for has happened. */
@@ -331,6 +343,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
   let answering = null;
   let digesting = null;
   let probing = null;
+  let merging = null;
 
   async function sync(force = false) {
     const every = (cfg.dispatcher.syncEveryMin ?? 5) * 60e3;
@@ -510,6 +523,11 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
       kv('mcp:last', nowIso());
       probing = probeMcp().then((r) => { for (const x of r) if (!x.ok || x.repaired) log(`mcp ${x.name}: ${x.ok ? `repaired (${x.repaired})` : x.error}`); })
         .catch((e) => log(`mcp probe failed: ${e.message}`)).finally(() => { probing = null; });
+    }
+    // The merged production PRs per ticket (done-gate.mjs), so a task that is live is closed even when no session wrote it down.
+    if (!merging && cfg.doneGate?.owner && Object.keys(cfg.doneGate.prodBranches ?? {}).length && Date.now() - Date.parse(kv('prod-merges:last') ?? 0) >= PROD_MERGES_EVERY_MIN * 60e3) {
+      kv('prod-merges:last', nowIso());
+      merging = readProdMerges(cfg.doneGate).then((m) => kv('prod-merges', JSON.stringify(m))).catch((e) => log(`prod merges read failed: ${e.message}`)).finally(() => { merging = null; });
     }
     // The outcome judge runs beside the agents, never blocking a tick, one pass at a time.
     if (!judging && safe(() => judgeDue(cfg, runner))) {
