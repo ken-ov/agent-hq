@@ -69,3 +69,32 @@ test('a Bash over BASH_WINDOW_MS, or a change another session recorded inside th
     assert.deepEqual(Object.keys(lw), ['y']);
   } finally { rmSync(R, { recursive: true, force: true }); }
 });
+
+test('a file another session staged stops the commit, also past the override; unstaged, or with the all-override, it goes through', async () => {
+  const { OVERRIDE_ALL, foreignStaged } = await import('../src/core/commit-guard.mjs');
+  assert.deepEqual(foreignStaged({ paths: ['sub'] }, ['sub/x', 'mine', 'state/s.json', 'other'], { mine: { two: {} }, other: { one: {} } }, 'two', [/^state\//]), ['other']);
+  const R = realpathSync(mkdtempSync(join(tmpdir(), 'cg-')));
+  const sh = (c) => execSync(c, { cwd: R, stdio: 'pipe' }).toString();
+  const hook = (input) => spawnSync(process.execPath, [HOOK, R], { input: JSON.stringify({ cwd: R, ...input }), encoding: 'utf8' });
+  const bash = (sid, command, id) => {
+    const pre = hook({ hook_event_name: 'PreToolUse', session_id: sid, tool_name: 'Bash', tool_use_id: id, tool_input: { command } });
+    if (pre.status === 2) return pre;
+    sh(command); hook({ hook_event_name: 'PostToolUse', session_id: sid, tool_name: 'Bash', tool_use_id: id, tool_input: { command } });
+    return pre;
+  };
+  try {
+    sh('git init -q && git config user.email t@x && git config user.name t && printf a > a.txt && git add -A && git commit -qm init');
+    sh('printf c > c.txt && printf d > d.txt && git add c.txt'); // staged outside any hook: no session owns c.txt
+    hook({ hook_event_name: 'PostToolUse', session_id: 'two', tool_name: 'Edit', tool_input: { file_path: join(R, 'd.txt') } });
+    const f1 = bash('two', `git add d.txt && ${OVERRIDE} git commit -qm mine`, 'f1');
+    assert.equal(f1.status, 2);
+    assert.match(f1.stderr, /git restore --staged c\.txt/);
+    assert.doesNotMatch(f1.stderr, /d\.txt/);
+    sh('git restore --staged c.txt');
+    assert.equal(bash('two', 'git add d.txt && git commit -qm mine', 'f2').status, 0);
+    assert.equal(sh('git log -1 --name-only --format=').trim(), 'd.txt');
+    sh('git add c.txt');
+    assert.equal(bash('two', `${OVERRIDE_ALL} git commit -qm asked`, 'f3').status, 0);
+    assert.equal(sh('git log -1 --name-only --format=').trim(), 'c.txt');
+  } finally { rmSync(R, { recursive: true, force: true }); }
+});

@@ -5,7 +5,8 @@
 // session's commit took an interactive session's test hunks). This hook keeps who edited what, and refuses such a commit.
 //   PostToolUse Edit|Write|MultiEdit|NotebookEdit: the file is this session's.
 //   PreToolUse Bash: snapshot the dirty files (mtime:size); if the command commits, refuse (exit 2) when a file it would commit
-//     holds edits of another live session.
+//     holds edits of another live session, or when the index already holds a file this session neither edited nor names in
+//     the command (another session ran `git add`; seen 2026-12-24: six such files went out under an unrelated message).
 //   PostToolUse Bash: every dirty file whose snapshot changed during the command is this session's (not when the command ran
 //     over BASH_WINDOW_MS, nor when another session recorded that file inside the window); a file no longer dirty is
 //     dropped; after this session's own commit, the committed files are no longer its.
@@ -30,6 +31,8 @@ export const STALE_MS = 8 * 3600e3;
 export const BASH_WINDOW_MS = 30e3;
 /** Put in front of `git commit` when the staged content is only yours (git add -p, or a blob staged with hash-object). */
 export const OVERRIDE = 'HQ_COMMIT_SHARED=ok';
+/** Put in front of `git commit` to also take files another session staged. Only when the user asked for that commit. */
+export const OVERRIDE_ALL = 'HQ_COMMIT_SHARED=all';
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 /** Shell words of a command; the operators && || ; | & and newline are tokens of their own ({op}). Quotes are removed,
@@ -69,7 +72,7 @@ const inside = (p, root) => p === root || p.startsWith(root + sep);
  * (`git add -A|.|-u`, `git commit -a`); `paths` = repo-relative files or folders it names to `git add` / `git commit`.
  */
 export function commitPlan(cmd, cwd, repo, home = homedir()) {
-  const plan = { commits: false, all: false, paths: [], override: cmd.includes(OVERRIDE) };
+  const plan = { commits: false, all: false, paths: [], override: cmd.includes(OVERRIDE) || cmd.includes(OVERRIDE_ALL), overrideAll: cmd.includes(OVERRIDE_ALL) };
   const segs = [[]];
   for (const t of tokens(cmd)) { if (typeof t === 'object') segs.push([]); else segs.at(-1).push(t); }
   const abs = (p, base) => resolve(base, p.replace(/^~(?=\/|$)/, home));
@@ -129,6 +132,20 @@ export function refusal(hits) {
     'Commit only your own changes: leave those files out, or stage only your hunks (`git add -p`, or a blob of your version with',
     '`git hash-object -w` + `git update-index --cacheinfo`), or wait for that session to commit. When what is staged is only yours,',
     `put ${OVERRIDE} in front of git commit.`].join('\n');
+}
+
+/** Pure: the staged files that are not this commit's: in the index before the command, not named by it, and never edited by
+ *  this session (`ledger[f][sid]`). Files matching `ignore` (machine-written state) are left out. */
+export function foreignStaged(plan, staged, ledger, sid, ignore = []) {
+  const named = (f) => plan.paths.some((p) => f === p || f.startsWith(`${p}/`));
+  return staged.filter((f) => !named(f) && !ledger[f]?.[sid] && !ignore.some((re) => re.test(f)));
+}
+
+export function refusalStaged(files) {
+  return ['commit-guard: the index already holds files this session did not edit and this command does not name:', ...files.map((f) => `  ${f}`),
+    'Another session staged them; this commit would publish them under your message. Take them out of the index',
+    `(\`git restore --staged ${files.length > 3 ? '<file> …' : files.join(' ')}\`; the edits stay in the working tree), then commit again.`,
+    `${OVERRIDE} does not waive this. Only when the user asked you to commit them too: ${OVERRIDE_ALL} in front of git commit.`].join('\n');
 }
 
 // ---- I/O -------------------------------------------------------------------------------------------------------------------
@@ -200,10 +217,14 @@ export function handle(repo, input, now = Date.now()) { // `now` is injectable f
     const dirty = dirtyFiles(repo);
     let head = null; try { head = git(repo, ['rev-parse', 'HEAD']).trim(); } catch { /* no commit yet */ }
     writeFileSync(snapFile(repo, sid, tuid), JSON.stringify({ t: now, dirty, head }));
-    if (!plan.commits || plan.override) return null;
+    if (!plan.commits || plan.overrideAll) return null;
     const staged = git(repo, ['diff', '--cached', '--name-only', '-z']).split('\0').filter(Boolean);
+    const ledger = readLedger(repo);
+    const foreign = foreignStaged(plan, staged, ledger, sid, ignoreOf(repo));
+    if (foreign.length) return refusalStaged(foreign);
+    if (plan.override) return null;
     const files = commitFiles(plan, dirty, staged);
-    const hits = blockers(readLedger(repo), files, sid, now, (e) => mtime(e.transcript));
+    const hits = blockers(ledger, files, sid, now, (e) => mtime(e.transcript));
     return hits.length ? refusal(hits) : null;
   }
   if (ev === 'PostToolUse') {
