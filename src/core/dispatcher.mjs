@@ -7,6 +7,7 @@
 //             An agent with `taskSessions` also gets one session per todo task (`todo <KEY>` jobs), beside its own run.
 // A session that hits a usage limit stops every start until the reset and its job goes back to the queue; a refused credential
 // holds every start for AUTH_HOLD_MIN. Beside the agents, the outcome judge (judge.mjs) grades finished sessions every judge.everyMin.
+import { forRun, runTags } from './prompt-parts.mjs';
 import { BATCH_NOTICE } from './token-rules.mjs';
 import { execSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
@@ -248,7 +249,9 @@ export function unstickLine(agent, key, d = new Date()) {
 /** The prompt: core rules + expectations + the agent's procedure + why it runs + the brief + the trigger items. */
 export function composePrompt(cfg, agent, reason) {
   const read = (p) => { const f = resolve(HOME, p); const g = resolve(ROOT, p); return existsSync(f) ? readFileSync(f, 'utf8') : existsSync(g) ? readFileSync(g, 'utf8') : ''; };
-  const procedure = read(agent.prompt ?? `playbook/agents/${agent.id}.md`);
+  const file = agent.prompt ?? `playbook/agents/${agent.id}.md`;
+  // The procedure for this run's kind (prompt-parts.mjs): a task session is not sent the blocks marked for the agent's own run.
+  const procedure = forRun(read(file), runTags({ keyed: Boolean(taskJob(reason)) }), file);
   if (!procedure) throw new Error(`agent ${agent.id}: no prompt file (${agent.prompt ?? `playbook/agents/${agent.id}.md`})`);
   const hq = `node ${join(ROOT, 'bin/hq.mjs')}`;
   const items = triggerItems(agent);
