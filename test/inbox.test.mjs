@@ -59,9 +59,9 @@ test('open alerts and person mail open items; no-reply mail does not', () => {
 });
 
 test('mail from a listed test environment (adapters.gmail.testSenders) opens no item', () => {
-  s.message({ kind: 'mail', id: 't1', author: 'App <accounts@app-test.example.com>', text: 'Verify your email', unread: true, at: minutesAgo(3) });
-  s.message({ kind: 'mail', id: 't2', author: 'pat@example.com', text: 'question', unread: true, at: minutesAgo(3) });
-  derive({ ...cfg, adapters: { ...cfg.adapters, gmail: { testSenders: ['app-test.example.com'] } } });
+  s.message({ kind: 'mail', id: 't1', author: 'App <app@example.com>', text: 'Verify your email', unread: true, at: minutesAgo(3) });
+  s.message({ kind: 'mail', id: 't2', author: 'pat@example.org', text: 'question', unread: true, at: minutesAgo(3) });
+  derive({ ...cfg, adapters: { ...cfg.adapters, gmail: { testSenders: ['example.com'] } } });
   assert.ok(!refs().includes('mail:demo:t1'));
   assert.ok(refs().includes('mail:demo:t2'));
 });
