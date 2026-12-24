@@ -17,7 +17,8 @@ const QUERY = `query($team: ID!, $since: DateTimeOrDuration!, $after: String) {
 /** Pure: where an issue stands in the backlog (core/backlog.mjs). A project changed alone shows on its issues' next update. */
 export const planOf = (i) => ({
   priority: i.priority ?? 0,
-  ...(i.project && { project: { name: i.project.name, priority: i.project.priority ?? 0, order: i.project.sortOrder ?? 0, started: i.project.status?.type === 'started', paused: i.project.status?.type === 'paused' } }),
+  ...(i.project && { project: { name: i.project.name, priority: i.project.priority ?? 0, order: i.project.sortOrder ?? 0, started: i.project.status?.type === 'started', paused: i.project.status?.type === 'paused',
+    ...(['planned', 'canceled'].includes(i.project.status?.type) && { off: i.project.status.type }) } }),
   ...(i.projectMilestone && { milestone: { name: i.projectMilestone.name, order: i.projectMilestone.sortOrder } }),
   ...(i.parent && { parent: i.parent.identifier }),
   blockedBy: (i.inverseRelations?.nodes ?? []).filter((r) => r.type === 'blocks' && r.issue).map((r) => r.issue.identifier),

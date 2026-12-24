@@ -25,7 +25,7 @@ import { resumable, resumePrompt } from './resume.mjs';
 import { twins, unseenTwins, twinText } from './twins.mjs';
 import * as sess from './sessions.mjs';
 import { liveReport, idleNoBlocker } from './team-activity.mjs';
-import { backlogOrder, lowTodo } from './backlog.mjs';
+import { backlogOrder, lowTodo, offProject } from './backlog.mjs';
 import { reviewDigestDue, sendReviewDigest } from './gates.mjs';
 import { probeMcp, MCP_EVERY_MIN } from './mcp-health.mjs';
 import { guardTestMemory } from './test-guard.mjs';
@@ -142,6 +142,15 @@ export function overStuck(agent, d = new Date()) {
   return Object.entries(since).map(([key, at]) => ({ key, days: Math.floor((now - Date.parse(at)) / 864e5) })).filter((o) => o.days >= STUCK_MAX_DAYS).sort((a, b) => b.days - a.days);
 }
 
+/** Drops the agent's queued `todo <KEY>` jobs whose project went planned or canceled since they were queued; returns [{ id, key, why }]. */
+export function dropOffProjectJobs(agent) {
+  const why = Object.fromEntries(all('SELECT key, plan FROM issues WHERE plan IS NOT NULL').map((i) => [i.key, offProject(JSON.parse(i.plan))]).filter(([, w]) => w));
+  const gone = all("SELECT id, reason FROM jobs WHERE agent = ? AND status = 'queued' AND reason LIKE 'todo %'", agent.id)
+    .map((j) => ({ id: j.id, key: taskJob(j.reason) })).filter((j) => why[j.key]).map((j) => ({ ...j, why: why[j.key] }));
+  for (const j of gone) run("UPDATE jobs SET status = 'dropped', ended = ? WHERE id = ?", nowIso(), j.id);
+  return gone;
+}
+
 export function todoKeys(agent, d = new Date()) {
   if (!agent.taskSessions) return [];
   const opt = { ...TASK_SESSIONS, ...(agent.taskSessions === true ? {} : agent.taskSessions) };
@@ -149,10 +158,11 @@ export function todoKeys(agent, d = new Date()) {
   const live = rows.filter((r) => r.status === 'queued' || r.status === 'running').map((r) => taskJob(r.reason));
   const seen = Object.fromEntries(rows.map((r) => [taskJob(r.reason), r.at]));
   const held = new Set(claims().filter((c) => !c.owner.startsWith(`${agent.id}@`)).map((c) => c.key));
-  const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k)); // past the stuck cap: first in line, to be decided
   const issues = all('SELECT key, state_type, plan FROM issues').map((i) => ({ ...i, plan: i.plan ? JSON.parse(i.plan) : {} }));
+  const off = new Set(issues.filter((i) => offProject(i.plan)).map((i) => i.key)); // a planned or canceled project: not worked (backlog.mjs offProject)
+  const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k) && !off.has(k)); // past the stuck cap: first in line, to be decided
   const inBacklog = new Set(issues.filter((i) => i.state_type === 'backlog' || (opt.backlogWip > 0 && lowTodo(i.plan))).map((i) => i.key));
-  const mine = tasks();
+  const mine = tasks().filter((t) => !off.has(t.key));
   const open = mine.filter((t) => t.stage === 'todo' && !watching(t, d.getTime()) && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
   const todo = open.filter((t) => !inBacklog.has(t.key)).map((t) => t.key);
   // A teammate waits on a task with an `ask:` line: it goes right after the capped keys. Filed and left in the plain todo order,
@@ -297,6 +307,7 @@ export function createDispatcher({ cfg, adapters = [], runner, log = () => {}, c
     for (const agent of cfg.agents) {
       if (agent.enabled === false) continue;
       // Task sessions are planned apart: they neither wait for the agent's own job nor hold it back.
+      for (const j of safe(() => dropOffProjectJobs(agent)) ?? []) log(`off project: dropped job #${j.id} (${j.key}: ${j.why})`);
       if (inHours(agent.hours, d)) {
         for (const key of safe(() => todoKeys(agent, d)) ?? []) {
           const job = run("INSERT INTO jobs (agent, reason, status, created, not_before) VALUES (?, ?, 'queued', ?, ?)", agent.id, `todo ${key}`, nowIso(), nowIso());

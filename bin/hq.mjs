@@ -274,6 +274,10 @@ const commands = {
   },
   async claim() {
     const { claim } = await import('../src/core/board.mjs');
+    // A task of a planned or canceled project is not worked (src/core/backlog.mjs offProject): the claim is refused.
+    const { get } = await import('../src/core/store.mjs'); const { offProject } = await import('../src/core/backlog.mjs');
+    let off = null; try { const row = get('SELECT plan FROM issues WHERE key = ?', f._[0] ?? ''); off = row?.plan ? offProject(JSON.parse(row.plan)) : null; } catch { /* no store yet: nothing known to be off */ }
+    if (off) { print(`NOT WORKED: ${off} in the tracker. Skip ${f._[0]} and pick other work; it comes back once the project is started.`); process.exit(1); }
     const r = claim(f._[0] ?? die('usage: hq claim <KEY>'), f.owner ?? me() ?? 'owner', { what: f.what, hours: Number(f.hours ?? 4) });
     print(r.ok ? `claimed ${f._[0]}` : `HELD by ${r.holder} until ${r.until} (${r.what}): do not work it in parallel`);
     if (!r.ok) process.exit(1);

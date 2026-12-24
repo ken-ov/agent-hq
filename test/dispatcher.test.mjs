@@ -407,6 +407,25 @@ test('no todo task left: backlog tasks start by project, then milestone; a due t
   assert.equal(todoKeys(agent).length, 3, 'a stuck one does not count');
 });
 
+test('a planned or canceled project is not worked: no session by any path, and a job queued before the project moved is dropped', async () => {
+  init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const { run, all } = await import('../src/core/store.mjs'); const { dropOffProjectJobs } = await import('../src/core/dispatcher.mjs');
+  const { planOf } = await import('../src/adapters/tracker/linear.mjs'); const { offProject } = await import('../src/core/backlog.mjs');
+  const task = (key, status = 'todo', body = '') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: offer\n${body}\n`);
+  const sink = sinkFor('off'); const proj = (type) => planOf({ priority: 1, project: { name: 'Cutover', priority: 1, sortOrder: 0, status: { type } } });
+  assert.deepEqual(['planned', 'canceled', 'backlog', 'started', 'paused', 'completed'].map((t) => proj(t).project.off ?? '-'), ['planned', 'canceled', '-', '-', '-', '-']);
+  assert.equal(offProject(proj('planned')), 'Cutover is planned'); assert.equal(offProject({ priority: 1 }), null); assert.equal(offProject(undefined), null);
+  const issue = (key, plan, stateType = 'unstarted') => sink.issue({ key, title: key, state: stateType, stateType, plan });
+  task('OF-1'); task('OF-2', 'todo', 'ask: a teammate waits'); task('OF-3', 'doing'); task('OF-4'); task('OF-5', 'todo');
+  issue('OF-1', proj('planned')); issue('OF-2', proj('canceled')); issue('OF-3', proj('planned'), 'started'); issue('OF-4', proj('started')); issue('OF-5', proj('planned'), 'backlog');
+  const agent = { id: 'offer', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 9 } };
+  assert.deepEqual(todoKeys(agent), ['OF-4'], 'todo, ask, resume and backlog tasks of a planned or canceled project get no session');
+  const q = (reason, who = 'offer') => Number(run("INSERT INTO jobs (agent, reason, status, created) VALUES (?, ?, 'queued', ?)", who, reason, new Date().toISOString()).lastInsertRowid);
+  const ids = [q('todo OF-1'), q('todo OF-4'), q('cadence'), q('todo OF-1', 'other')];
+  assert.deepEqual(dropOffProjectJobs(agent).map((j) => `${j.id}:${j.key}:${j.why}`), [`${ids[0]}:OF-1:Cutover is planned`]);
+  assert.deepEqual(ids.map((id) => all('SELECT status FROM jobs WHERE id = ?', id)[0].status), ['dropped', 'queued', 'queued', 'queued'], 'only the off key of this agent is dropped');
+});
+
 test('linear: an issue carries its project, milestone, priority, parent and blockers as `plan`', async () => {
   const { planOf } = await import('../src/adapters/tracker/linear.mjs');
   assert.deepEqual(planOf({ priority: 2, project: { name: 'P', priority: 1, sortOrder: 4, status: { type: 'started' } }, projectMilestone: { name: 'M', sortOrder: 1 }, parent: { identifier: 'K-1' }, inverseRelations: { nodes: [{ type: 'blocks', issue: { identifier: 'K-2' } }, { type: 'related', issue: { identifier: 'K-3' } }] } }),

@@ -1,10 +1,16 @@
 // Which backlog task a task session takes once no todo task is left. Pure: no store, no clock.
-// An issue's `plan` (adapters/base.mjs) says where it stands: { priority, project: { name, priority, order, started, paused },
+// An issue's `plan` (adapters/base.mjs) says where it stands: { priority, project: { name, priority, order, started, paused, off },
 // milestone: { name, order }, blockedBy: [key], parent: key }. Priorities: 1 urgent .. 4 low, 0 or missing none.
 const CLOSED = new Set(['completed', 'canceled', 'duplicate']);
 const prio = (n) => (n >= 1 && n <= 4 ? n : 5);
 /** A todo issue of a low project waits in the backlog order, unless it is urgent or high itself. */
 export const lowTodo = (p = {}) => p.project?.priority === 4 && prio(p.priority) > 2;
+/**
+ * A task whose project is planned (not started on purpose) or canceled is not worked by any path: no todo, ask, resume, unstick or
+ * backlog session, a job already queued for it is dropped, and `hq claim` refuses it. `project.off` = 'planned' | 'canceled'.
+ * Returns why, or null. On one deployment a planned project's 16 issues were ranked for sessions weeks before its start.
+ */
+export const offProject = (p = {}) => (p?.project?.off ? `${p.project.name ?? 'its project'} is ${p.project.off}` : null);
 const group = ({ project: p }) => (!p ? 3 : prio(p.priority) === 5 ? 2 : p.started ? 0 : 1);
 
 /**
