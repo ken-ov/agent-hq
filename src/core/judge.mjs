@@ -34,7 +34,8 @@ const one = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
-/** Pure: everything the judge reads about one session. `reports` = [{ id, result, text }], `trace` = the runner's trace. */
+/** Pure: everything the judge reads about one session. `reports` = [{ id, result, text }], `trace` = the runner's trace.
+ *  At most DOSSIER_MAX: what the session did comes first, whole; the reports share the rest. */
 export function dossier({ job, agent = {}, reports = [], trace }) {
   const t = trace ?? { tools: {}, work: [], files: [], last: '', tokens: {} };
   const minutes = job.ended && job.started ? Math.round((Date.parse(job.ended) - Date.parse(job.started)) / 60e3) : null;
@@ -47,17 +48,18 @@ export function dossier({ job, agent = {}, reports = [], trace }) {
     `Started for: ${one(job.reason, 300) || 'not recorded'}`,
     `Ran: ${minutes ?? '?'} min, exit ${job.exit_code ?? '?'}. Cost: ${k}k weighted tokens${t.model ? ` on ${t.model}` : ''}.`,
     '',
-    `## The agent's own run reports (${reports.length}; a claim, not proof)`,
-    ...(reports.length ? reports.map((r) => `### ${r.id} · result ${r.result}\n${String(r.text ?? '').trim().slice(0, 3000) || '(no report file)'}`) : ['none: the session ended without a run report']),
-    '',
     '## What it actually did (from the runner trace)',
     `Tool calls: ${toolLine}`,
     `State-changing commands (${t.work?.length ?? 0}):`,
     ...(t.work?.length ? cut(t.work, 30).map((w) => `- ${w}`) : ['- none']),
     `Files it edited (${t.files?.length ?? 0}): ${cut(t.files ?? [], 20).join(', ') || 'none'}`,
     `Its last words: ${t.last || '(none)'}`,
+    '',
+    `## The agent's own run reports (${reports.length}; a claim, not proof)`,
+    ...(reports.length ? [] : ['none: the session ended without a run report']),
   ];
-  const text = lines.join('\n');
+  const each = Math.max(200, Math.min(3000, Math.floor((DOSSIER_MAX - lines.join('\n').length) / Math.max(1, reports.length)) - 80)); // 80: a report's own heading
+  const text = [...lines, ...reports.map((r) => `### ${r.id} · result ${r.result}\n${String(r.text ?? '').trim().slice(0, each) || '(no report file)'}`)].join('\n');
   return text.length > DOSSIER_MAX ? `${text.slice(0, DOSSIER_MAX)}\n… (cut)` : text;
 }
 

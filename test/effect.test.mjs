@@ -50,6 +50,14 @@ test('a Bash write to a real file is an edited file; scratch paths, fd dups and 
   assert.deepEqual(shellWrites('jq . a.json | head => x; python3 - <<EOF\nopen("/tmp/y.json", "w")\nEOF'), []);
 });
 
+test('what a session did reaches the judge whole, however long its reports are', () => {
+  const job = { id: 7, agent: 'builder', reason: 'todo T-1', started: '2030-01-07T09:00:00Z', ended: '2030-01-07T09:30:00Z', exit_code: 0 };
+  const reports = [1, 2, 3, 4, 5].map((n) => ({ id: `run-${n}`, result: 'done', text: `report ${n} ${'x'.repeat(4000)}` }));
+  const d = dossier({ job, reports, trace: { tools: { Bash: 2 }, work: ['git push origin the-fix'], files: ['src/a.mjs'], last: 'pushed the fix', tokens: { weighted: 1000 } } });
+  assert.ok(d.length <= 12000 && /git push origin the-fix/.test(d) && /Its last words: pushed the fix/.test(d), d.slice(-300));
+  for (const r of reports) assert.ok(d.includes(`### ${r.id} · result done\nreport`), `${r.id} is not there`);
+});
+
 test('a verdict counts only when its quotes are in the dossier and a miss names a cause', () => {
   const job = { id: 1, agent: 'triage', reason: 'new item', started: minutesAgo(20), ended: minutesAgo(10), exit_code: 0 };
   const d = dossier({ job, reports: [], trace: { tools: { Bash: 1 }, work: ['git push origin x'], files: [], last: 'pushed the fix', tokens: { weighted: 5000 } } });
