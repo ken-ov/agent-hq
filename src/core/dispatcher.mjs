@@ -260,7 +260,8 @@ export function composePrompt(cfg, agent, reason) {
     BATCH_NOTICE,
     read('playbook/rules/core.md'),
     read('playbook/rules/workflow.md'),
-    read('playbook/expectations.md'),
+    // A task session is not sent the expectations marked for an agent's own run (probes, the digest, the measuring): one line names each.
+    forRun(read('playbook/expectations.md'), runTags({ keyed: Boolean(taskJob(reason)) }), 'playbook/expectations.md'),
     procedure,
     `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + resumeLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id, task: Boolean(taskJob(reason)) })}`,

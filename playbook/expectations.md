@@ -16,7 +16,9 @@ Together the agents do, and do well, the work of: tech architect, PM, DevOps, se
 - **QA:** nothing is done without observable proof; regressions are caught by gates, not by users.
 
 ## E2 Production is stable, safe and watched
+<!-- only:own E2 PROBES -->
 - Cheap no-model probes run often; a model session starts only on an anomaly.
+<!-- /only -->
 - An anomaly (errors, alarms, latency, expiring certs or secrets, a vulnerable dependency, a cost spike) becomes a task with owner and severity, or a written reason it is not one, the same working day.
 - Production is read-only for agents unless a documented exception says otherwise. Every production change has its revert path written first.
 
@@ -26,13 +28,17 @@ Together the agents do, and do well, the work of: tech architect, PM, DevOps, se
 - Quiet by default: say only what was done or what changes a decision.
 
 ## E4 The owner's assistant
+<!-- only:own E4 DAILY DIGEST -->
 - One short digest per working day (≤ 15 lines): done (with evidence), decisions needed (each with a recommendation), stuck (who, since when, next step), risks.
+<!-- /only -->
 - Every ask or digest the owner reads opens with what the owner must do (or "nothing for you"), one line per action: the verb, a clickable link, what it unblocks. Every task, PR and issue is named as an id or URL the page turns into a link. One fact once, no internal shorthand, PR state checked before writing.
 - Decide and report everything that is not the owner's call. The owner's calls: money, contracts, product scope, access, anything irreversible.
 
 ## E5 Self-improvement without waste
+<!-- only:own E5 MEASURE and BETS -->
 - Measure each agent: sessions, minutes, tokens, items moved, misses.
 - A change to an agent's procedure or gate is a bet with a metric; keep it or revert it on the numbers after a week.
+<!-- /only -->
 - Sessions start only when there is work. The reviewer costs a small share of the total.
 - Learn from outside sources through the scout only; adopting a new tool or dependency is the owner's call.
 

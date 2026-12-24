@@ -462,3 +462,12 @@ test('a task inside its post-deploy watch gets no session until the watch ends',
   assert.ok(todoKeys(agent).includes('WATCH-1'));
   const { rmSync } = await import('node:fs'); rmSync(p); sql('DELETE FROM jobs');
 });
+
+test('a task session gets the expectations without the bullets for an agent\'s own run, each named in one line; the own run gets them whole', () => {
+  const agent = base.agents[0];
+  const own = composePrompt(base, agent, 'test'); const task = composePrompt(base, agent, 'todo EX-1');
+  assert.match(own, /One short digest per working day/); assert.doesNotMatch(own, /<!-- \/?only/);
+  assert.doesNotMatch(task, /One short digest per working day|Cheap no-model probes run often/);
+  assert.equal((task.match(/not sent, .*Text: playbook\/expectations\.md, "only:own"/g) ?? []).length, 3);
+  for (const keep of [/## E6 /, /Every claim has proof/, /Quiet by default/, /Production is read-only for agents/, /No secret in a repo/]) assert.match(task, keep);
+});
