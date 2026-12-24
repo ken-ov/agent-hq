@@ -15,6 +15,14 @@ test('parseTask reads the header, fields and Done lines', () => {
   assert.deepEqual(t.done, ['2026-01-01 10:00 found the cause']);
 });
 
+test('a stuck: line that says nothing is stuck is no blocker; one that goes on to name a wait stays one', () => {
+  const stuck = (line) => parseTask('K-1.md', `# K-1 T\nstatus: doing\nstuck: ${line}\n`).stuck;
+  for (const line of ['none', '(none)', 'n/a', '-', 'none: released from the wait of last week', '(nothing: the review came in)',
+    'not a duplicate of K-9 (done): that one is the list, this one the form']) assert.equal(stuck(line), '', line);
+  for (const line of ['none but the review by the owner', 'nothing: waiting for the key', 'not a duplicate of K-9, blocked by K-10', 'waits for K-9, its API',
+    'nothing answers on the test host']) assert.equal(stuck(line), line);
+});
+
 test('an unknown status falls back to todo', () => {
   assert.equal(parseTask('x.md', '# X t\nstatus: weird\n').stage, 'todo');
 });

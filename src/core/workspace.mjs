@@ -25,6 +25,14 @@ export function init() {
 
 const STAGES = ['todo', 'doing', 'review', 'blocked', 'done'];
 
+/**
+ * Pure: a `stuck:` line that says nothing is stuck: "none", "none: released from ...", "not a duplicate of <KEY> ...". Read as a blocker, such a
+ * note kept finished changes out of every session (2026-12-24). A note that goes on to name a wait, an exception or an owner stays a blocker.
+ */
+const NOTE_WAITS = /\b(?:except|but|until|unless|blocked|waiting|waits? (?:for|on)|needs?|owes?)\b/i;
+export const isNote = (l = '') => /^\(?(?:none|n\/a|nothing|-|—)\)?\.?$/i.test(l)
+  || ((/^\(?(?:none|nothing)\s*[:.(—–-]/i.test(l) || /^not a duplicate of [A-Z][A-Z0-9]*-\d+/i.test(l)) && !NOTE_WAITS.test(l));
+
 /** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, parked, resume, live, watchUntil, ask, done: [lines], mtime }. */
 export function parseTask(file, text) {
   const field = (k) => text.match(new RegExp(`^${k}:[ \\t]*(.*)$`, 'mi'))?.[1].trim() ?? '';
@@ -39,7 +47,7 @@ export function parseTask(file, text) {
     owner: field('owner'),
     link: field('link'),
     next: field('next'),
-    stuck: field('stuck'), parked: field('parked'), resume: field('resume'),
+    stuck: isNote(field('stuck')) ? '' : field('stuck'), parked: field('parked'), resume: field('resume'),
     live: field('live'), // the production PR or release that carries it, and the date: its code is live, only the close is left
     // watch-until: the end of a post-deploy watch, an ISO time with a zone; anything else is no watch.
     watchUntil: /^\d{4}-\d\d-\d\dT\S+(Z|[+-]\d\d:\d\d)$/.test(field('watch-until').split(/\s/)[0]) ? field('watch-until').split(/\s/)[0] : '',
