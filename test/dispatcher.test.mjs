@@ -364,6 +364,34 @@ test('no task stays stuck past 7 days: it goes first into the task sessions as a
   assert.deepEqual(todoKeys({ ...agent, taskSessions: { max: 2 } }, later), ['UC-1', 'UC-3']);
 });
 
+test('a stuck line that waits for a closed task holds nothing: the task gets its session, told to remove the line', () => {
+  init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const task = (key, body, status = 'todo') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: freer\n${body}\n`);
+  const sink = sinkFor('fr');
+  sink.issue({ key: 'FR-90', title: 'the blocker', state: 'Done', stateType: 'completed' }); sink.issue({ key: 'FR-91', title: 'open blocker', state: 'Todo', stateType: 'unstarted' });
+  task('FR-1', 'stuck: waits for FR-90, same state file'); task('FR-2', 'stuck: waits for FR-90 and FR-91'); task('FR-3', 'stuck: FR-90 is live, the vendor still has to answer'); task('FR-4', 'stuck: waits for FR-77'); task('FR-5', 'stuck: waits for FR-90\nparked: the vendor owes the contract');
+  const agent = { id: 'freer', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 9 } };
+  assert.deepEqual(todoKeys(agent), ['FR-1'], 'an open or unknown blocker, a key only mentioned and a parked task stay out');
+  const cfg = { ...base, agents: [agent] };
+  assert.match(composePrompt(cfg, agent, 'todo FR-1'), /FREED: FR-1 waited for FR-90, which is closed/);
+  assert.doesNotMatch(composePrompt(cfg, agent, 'todo FR-2'), /FREED: FR-2/);
+});
+
+test('a task live on production whose only brake is a stuck line gets a session to close it, long before the 7-day cap', () => {
+  init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const task = (key, status, body) => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: closer\n${body}\n`);
+  const live = 'live: api#12, 2026-01-02'; const stuck = 'stuck: a customer still has to confirm the ads';
+  task('LV-1', 'doing', `${live}\n${stuck}`); task('LV-2', 'doing', stuck); task('LV-3', 'done', `${live}\n${stuck}`); task('LV-4', 'review', `${live}\n${stuck}\nparked: the close waits for the audit`);
+  task('LV-5', 'review', `${live}\n${stuck}\nwatch-until: 2099-01-01T00:00:00Z`); task('LV-6', 'blocked', `${live}\n${stuck}`);
+  const agent = { id: 'closer', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 9 } };
+  assert.deepEqual(todoKeys(agent).sort(), ['LV-1', 'LV-6']);
+  const cfg = { ...base, agents: [agent] };
+  assert.match(composePrompt(cfg, agent, 'todo LV-1'), /CLOSE: LV-1 is live on production \(api#12, 2026-01-02\)/);
+  assert.doesNotMatch(composePrompt(cfg, agent, 'todo LV-2'), /CLOSE: LV-2/);
+  run("INSERT INTO jobs (agent, reason, status, created, started, ended) VALUES ('closer', 'todo LV-1', 'done', ?, ?, ?)", minutesAgo(30), minutesAgo(30), minutesAgo(30));
+  assert.deepEqual(todoKeys(agent), ['LV-6'], 'a session that could not close it is not repeated before repeatMin');
+});
+
 test('no todo task left: backlog tasks start by project, then milestone; a due todo goes first, the todo of a low project waits, a dropped task is resumed, work in progress caps it', () => {
   init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
   const task = (key, status = 'todo', body = '') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: backlogger\n${body}\n`);

@@ -17,7 +17,7 @@ import { all, get, run, kv } from './store.mjs';
 import { derive, waitingThreads } from './inbox.mjs';
 import { sourceOk, sourceFailed, releaseOwner, claims } from './board.mjs';
 import { brief } from './brief.mjs';
-import { unfinished, watching, stopped, redoItems, logRun, tasks } from './workspace.mjs';
+import { unfinished, watching, stopped, redoItems, logRun, tasks as taskFiles, spentStuck } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
 import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
@@ -128,6 +128,15 @@ export function dueTodo(keys = [], seen = {}, { now = Date.now(), busy = [], fre
   return keys.map((k, i) => ({ k, i })).filter(({ k }) => !busy.includes(k) && now - last(k) >= repeatMin * 60e3)
     .sort((a, b) => (ranked ? 0 : last(a.k) - last(b.k)) || a.i - b.i).slice(0, Math.max(0, free)).map(({ k }) => k);
 }
+/** The task files, a stuck line whose blocker is closed read as gone: `freed` = that key (workspace.mjs spentStuck). A parked task stays as it is. */
+function tasks() {
+  const files = taskFiles();
+  if (!files.some((t) => t.stuck && !t.parked)) return files;
+  const closed = new Set(all("SELECT key FROM issues WHERE state_type IN ('completed', 'canceled', 'duplicate')").map((i) => i.key));
+  return files.map((t) => { const freed = t.parked ? null : spentStuck(t, closed); return freed ? { ...t, stuck: '', freed } : t; });
+}
+/** Pure: live on production, not closed, and only a stuck line in the way: a session closes it, or parks it with who owes what. */
+const toClose = (t, now) => Boolean(t.live && t.stuck) && t.stage !== 'done' && !t.parked && !watching(t, now);
 /** The todo tasks of this agent that get a session now: its own or unowned, not stuck, not claimed by anyone else, oldest first. */
 export const STUCK_MAX_DAYS = 7;
 /**
@@ -176,6 +185,9 @@ export function todoKeys(agent, d = new Date()) {
   const liveAsks = lane ? live.filter((k) => isAsk.has(k)).length : 0;
   const free = opt.max - (live.length - liveAsks);
   const first = dueTodo(capped, seen, { now: d.getTime(), busy: live, free, repeatMin: opt.repeatMin });
+  // Live and only stuck: the close needs one session, not the 7-day cap (FN 2026-12-24: live a day, open until the owner asked).
+  first.push(...dueTodo(mine.filter((t) => toClose(t, d.getTime()) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && !first.includes(t.key)).map((t) => t.key),
+    seen, { now: d.getTime(), busy: live, free: free - first.length, repeatMin: opt.repeatMin }));
   const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: lane ? opt.askMax - liveAsks : free - first.length, repeatMin: lane ? opt.askRepeatMin : opt.repeatMin });
   const shared = lane ? 0 : second.length; // the plain slots the asks took
   const sessions = (k) => rows.filter((r) => taskJob(r.reason) === k).length;
@@ -235,6 +247,18 @@ export function resumeLine(key) {
   return `- RESUME: ${key} is started and not finished. Do not start over: read its \`resume:\` line, find its branch, commits and uncommitted files in the checkout the task file names, and finish from there to a PR.${n >= TASK_SESSIONS.resumeTries ? ` ${n} sessions left it unfinished: it is too big for one. Ship the part that works as its own PR in this run and file the rest as its own task.` : ''}\n`;
 }
 
+/** The blocker of the task closed since its stuck line was written: the session removes the line and works the task. */
+export function freedLine(key) {
+  const freed = tasks().find((x) => x.key === key)?.freed;
+  return freed ? `- FREED: ${key} waited for ${freed}, which is closed. Remove the \`stuck:\` line, check that nothing else holds it, and go on from there.\n` : '';
+}
+
+/** A task that is live and only stuck: the session closes it. */
+export function closeLine(key, now = Date.now()) {
+  const t = tasks().find((x) => x.key === key);
+  return t && toClose(t, now) ? `- CLOSE: ${key} is live on production (${t.live}) and only its \`stuck:\` line keeps it open. Finish what is left of our own work, check production now, then close it with that evidence. A check only someone outside the team can make does not hold it: leave that box open and name its owner in the closing comment. It truly cannot close -> \`parked: <date>, <who owes what>\`.\n` : '';
+}
+
 /** A task that answers a teammate's ask (`ask:` line): the session builds it to the test environment and answers in that thread. */
 export function askLine(key) {
   const ask = tasks().find((x) => x.key === key)?.ask;
@@ -273,7 +297,7 @@ export function composePrompt(cfg, agent, reason) {
     // A task session is not sent the expectations marked for an agent's own run (probes, the digest, the measuring): one line names each.
     forRun(read('playbook/expectations.md'), runTags({ keyed: Boolean(taskJob(reason)) }), 'playbook/expectations.md'),
     procedure,
-    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + resumeLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
+    `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + resumeLine(taskJob(reason)) + freedLine(taskJob(reason)) + closeLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
     `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id, task: Boolean(taskJob(reason)) })}`,
     items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');

@@ -25,7 +25,7 @@ export function init() {
 
 const STAGES = ['todo', 'doing', 'review', 'blocked', 'done'];
 
-/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, parked, resume, watchUntil, ask, done: [lines], mtime }. */
+/** workspace/tasks/<KEY>.md -> { key, title, status, stage, owner, link, next, stuck, parked, resume, live, watchUntil, ask, done: [lines], mtime }. */
 export function parseTask(file, text) {
   const field = (k) => text.match(new RegExp(`^${k}:[ \\t]*(.*)$`, 'mi'))?.[1].trim() ?? '';
   const head = text.match(/^#\s+(\S+)\s+(.*)$/m);
@@ -40,6 +40,7 @@ export function parseTask(file, text) {
     link: field('link'),
     next: field('next'),
     stuck: field('stuck'), parked: field('parked'), resume: field('resume'),
+    live: field('live'), // the production PR or release that carries it, and the date: its code is live, only the close is left
     // watch-until: the end of a post-deploy watch, an ISO time with a zone; anything else is no watch.
     watchUntil: /^\d{4}-\d\d-\d\dT\S+(Z|[+-]\d\d:\d\d)$/.test(field('watch-until').split(/\s/)[0]) ? field('watch-until').split(/\s/)[0] : '',
     // ask: the permalink of a teammate's work ask this task answers; its session builds it first and answers there (dispatcher todoKeys).
@@ -50,6 +51,17 @@ export function parseTask(file, text) {
 
 /** Pure: the task is inside its post-deploy watch: nothing to build until it ends, so it gets no session before that. */
 export const watching = (t, now = Date.now()) => Date.parse(t?.watchUntil ?? '') > now;
+
+/**
+ * Pure: the closed key a `stuck:` line waits for ("waits for <KEY>", "starts after <KEY>"), or null. Every key the line names must be
+ * closed; a key it only mentions is no wait. Nothing re-read such a line after its blocker closed (FN 2026-12-24: 8 days).
+ */
+export function spentStuck(t, closed = new Set()) {
+  const keys = [...new Set(String(t?.stuck ?? '').match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? [])].filter((k) => k !== t.key);
+  if (!keys.length || !keys.every((k) => closed.has(k))) return null;
+  const k = /\b(?:(?:waits?|waiting|blocked)\s+(?:on|for|by|until):?|after|until|once)\s+([A-Z][A-Z0-9]*-\d+)\b/i.exec(t.stuck)?.[1];
+  return keys.includes(k) ? k : null;
+}
 
 /** Pure: a started task with no PR and no blocker. It has one way out: a session that works it to its PR, or writes the blocker. */
 // A PR is a URL (/pull/N), a merge request (/merge_requests/N) or the `repo#N` shorthand agents type (FN 2026-12-21: a task whose PR was
