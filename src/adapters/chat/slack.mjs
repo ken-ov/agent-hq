@@ -1,4 +1,4 @@
-// Slack: watched channels with every thread (incremental), users, and posting.
+// Slack: watched channels with every thread (incremental), users, posting, and editing a posted message.
 // Token: a bot token (xoxb-) invited to the channels, or a user token (xoxp-). Scopes: channels:history, channels:read,
 // groups:history, users:read, chat:write.
 import { defineAdapter, fetchJson, iso } from '../base.mjs';
@@ -113,6 +113,11 @@ export default defineAdapter({
       async post({ channel, thread, text }) {
         const b = await api('chat.postMessage', { channel: await resolve(channel), text, ...(thread && { thread_ts: thread.split(':').pop() }) }, true);
         return { id: `${b.channel}:${b.ts}` };
+      },
+      async edit({ id, text }) {
+        const [channel, ts] = id.split(':');
+        await api('chat.update', { channel, ts, text, parse: 'none' }, true); // chat.update defaults to parse=client, a post to none
+        return { id };
       },
     };
   },

@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS session_messages (
 CREATE TABLE IF NOT EXISTS answered (
   ref TEXT PRIMARY KEY, hash TEXT NOT NULL, waiting INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0, why TEXT, quote TEXT, confidence REAL, model TEXT, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, channel TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS posted_messages (
+  source TEXT NOT NULL, id TEXT NOT NULL, channel TEXT, thread TEXT, key TEXT, agent TEXT, at TEXT, PRIMARY KEY (source, id));
 CREATE TABLE IF NOT EXISTS review_batch (id TEXT PRIMARY KEY, at TEXT, key TEXT, channel TEXT, source TEXT, text TEXT, digest_at TEXT);
 CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT, at TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5 (ref UNINDEXED, source UNINDEXED, body);

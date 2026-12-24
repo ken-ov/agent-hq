@@ -108,3 +108,16 @@ test('done gate: a Done move waits while a merged staging PR has no twin or prod
   assert.equal(decide(c, 'dev', 'mcp__linear__update_issue', { id: 'x', stateId: 'done-id' }, HOME).allow, false);
   assert.equal(decide(cfg, 'dev', 'mcp__linear__update_issue', { id: 'K-1', stateId: 'done-id' }, HOME).allow, true);
 });
+
+test('who sent a message is for the code to say: no direct chat edit, no hand-written record, no borrowed identity', () => {
+  const b = (command) => d('dev', 'Bash', { command }).allow;
+  for (const c of [
+    'curl -X POST https://slack.com/api/chat.update -d ts=1', 'curl -X POST https://slack.com/api/chat.delete -d ts=1',
+    `sqlite3 workspace/state/hq.db "INSERT INTO posted_messages VALUES ('slack','C1:1','#team',null,null,'dev','')"`,
+    "sqlite3 workspace/state/hq.db <<'E'\nupdate posted_messages set agent='dev';\nE",
+    'cp /tmp/forged.db workspace/state/hq.db', 'rm workspace/state/hq.db-wal',
+    'HQ_AGENT=rel hq edit C1:1 text', 'env -u HQ_AGENT node bin/hq.mjs edit C1:1 text', 'unset HQ_AGENT; echo x | hq edit C1:1 -', 'HQ_DB=/tmp/forged.db hq edit C1:1 text',
+  ]) assert.equal(b(c), false, c);
+  assert.equal(d('dev', 'Write', { file_path: 'workspace/state/hq.db' }).allow, false);
+  for (const c of ['echo "live now" | hq edit C1:1700000000.000100 -', 'node bin/hq.mjs edit C1:1 fixed', 'sqlite3 workspace/state/hq.db "SELECT * FROM posted_messages"']) assert.equal(b(c), true, c);
+});

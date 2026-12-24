@@ -153,3 +153,57 @@ test('unfinished: a PR written as repo#N or owner/repo#N counts as a PR; prose w
   assert.equal(unfinished(t('https://github.com/acme/api/pull/12')), false);
   assert.equal(unfinished(t('started the branch, step 3 of 5')), true);
 });
+
+test('edit: an agent corrects only a message it sent itself, through the same gates as a post', async () => {
+  const { edit } = await import('../src/core/gates.mjs');
+  const edits = [];
+  let n = 0;
+  const c = { id: 'demo', post: async () => ({ id: `C1:${++n}` }), edit: async (m) => { edits.push(m); return { id: m.id }; } };
+  const flag = ws('state', 'slack-review-required');
+  try {
+    process.env.HQ_AGENT = 'triage';
+    const mine = (await post(cfg, [c], { channel: '#team', text: 'live on staging' })).id;
+    const threaded = (await post(cfg, [c], { channel: '#team', thread: 'q9', text: 'fixed' })).id;
+    sinkFor('demo').message({ id: 'q3', channel: '#team', author: 'u-alice', text: '<@u-owner> which build?', mentions: ['u-owner'], at: minutesAgo(5) });
+    derive(cfg);
+    const replied = (await reply(cfg, [c], 'ask:demo:q3', 'build 7', { confidence: 0.9 })).id;
+
+    assert.deepEqual(await edit(cfg, [c], mine, 'live on production'), { edited: true, id: mine });
+    assert.deepEqual(edits, [{ id: mine, text: 'live on production' }]);
+    assert.equal((await edit(cfg, [c], replied, 'build 8')).edited, true, 'an hq reply is recorded too');
+    assert.equal((await edit(cfg, [c], mine, 'x', { dryRun: true })).edited, false);
+
+    await assert.rejects(edit(cfg, [c], 'C1:999', 'x'), (e) => e.code === 'not-own');
+    await assert.rejects(edit(cfg, [c], undefined, 'x'), (e) => e.code === 'not-own');
+    await assert.rejects(edit(cfg, [c], mine, '  '), /empty/);
+    await assert.rejects(edit(cfg, [c], mine, 'hi <@u-stranger>'), /unknown tag/);
+    await assert.rejects(edit(cfg, [{ id: 'demo', post: c.post }], mine, 'x'), /no enabled adapter can edit/);
+    writeFileSync(ws('STOP'), '');
+    await assert.rejects(edit(cfg, [c], mine, 'x'), /STOP/);
+    rmSync(ws('STOP'));
+    writeFileSync(flag, '');
+    await assert.rejects(edit(cfg, [c], threaded, 'x'), (e) => e.code === 'review', 'a held thread reply is not rewritten either');
+    rmSync(flag);
+    cfg.reply.ownerOnlyChannels = ['#team'];
+    await assert.rejects(edit(cfg, [c], mine, 'x'), (e) => e.code === 'owner');
+    delete cfg.reply.ownerOnlyChannels;
+    cfg.reply.allowedChannels = [];
+    await assert.rejects(edit(cfg, [c], mine, 'x'), /not in reply.allowedChannels/);
+    cfg.reply.allowedChannels = ['#team'];
+
+    process.env.HQ_AGENT = 'supervisor';
+    await assert.rejects(edit(cfg, [c], mine, 'x'), (e) => e.code === 'not-own');
+    assert.equal(edits.length, 2, 'no refused edit reached the chat');
+    delete process.env.HQ_AGENT;
+    assert.equal((await edit(cfg, [c], mine, 'owner fix')).edited, true, 'the owner may correct any message hq sent');
+    const owners = (await post(cfg, [c], { channel: '#team', text: 'from the owner' })).id;
+    process.env.HQ_AGENT = 'triage';
+    await assert.rejects(edit(cfg, [c], owners, 'x'), (e) => e.code === 'not-own');
+  } finally {
+    delete process.env.HQ_AGENT;
+    cfg.reply.allowedChannels = ['#team'];
+    delete cfg.reply.ownerOnlyChannels;
+    rmSync(flag, { force: true });
+    rmSync(ws('STOP'), { force: true });
+  }
+});

@@ -8,7 +8,8 @@
 //     create(ctx) {                      // ctx = { options, env, cfg, sink, log }
 //       return {
 //         async sync() { ... ctx.sink.message({...}) ...; return { messages: 12 } },   // pull: required
-//         async post({ channel, thread, text }) { ... },                               // chat write: optional
+//         async post({ channel, thread, text }) { ... },                               // chat write: optional; returns { id }
+//         async edit({ id, text }) { ... },                                            // correct a posted message: optional
 //         async createIssue({ title, body, assignee, project }) { ... },               // tracker write: optional
 //       };
 //     },

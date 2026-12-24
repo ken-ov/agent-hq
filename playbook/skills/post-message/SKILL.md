@@ -8,6 +8,7 @@ description: Use whenever you need to send a chat message or thread reply for th
 ## Which command
 - Answering an inbox item → `hq reply <item> --confidence <0..1> -`.
 - Anything else (a result, a task created, a release note) → `hq post --channel <name> [--thread <id>] [--key <dedupe-key>] -`.
+- A message you sent is wrong → `hq edit <channel>:<ts> -` with the id the send printed, not a second message. Only your own messages.
 
 Text always comes on stdin:
 

@@ -13,6 +13,8 @@
 //     refused; a stakeholder (cfg.stakeholders) may be tagged there
 //   - an agent's top-level ticket nudge (key remind:<TICKET> or doneaudit:…) goes out at most once per reply.remindEveryDays
 //     (default 2), stuck reminder and Done audit sharing it (FN 2026-12-10)
+//   - edit: an agent changes only a message it sent itself (posted_messages, written here right after each send); the owner's session
+//     any recorded one. The channel and tag rules of a post apply again, with the thread and key the message was sent under
 import { all, get, run, upsert } from './store.mjs';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -32,6 +34,30 @@ function checkTags(cfg, source, text) {
 }
 
 const channelAllowed = (cfg, channel) => (cfg.reply.allowedChannels ?? []).includes(channel);
+
+/** The rules on where a text may go, shared by post and edit. */
+function checkChannel(cfg, { channel, thread, key, train }) {
+  if (stopped()) throw new GateError('workspace/STOP exists: nothing is sent', 'stopped');
+  if (!channelAllowed(cfg, channel)) throw new GateError(`channel ${channel} is not in reply.allowedChannels`);
+  // FN 2026-12-23: the release train posts nothing to chat, and nothing is drafted for the owner to send (the outbox is removed).
+  if (train || /^release:/.test(key ?? '')) throw new GateError('the release train posts nothing to chat; put it in the report or on the task', 'release-only');
+  if (process.env.HQ_AGENT && (cfg.reply.ownerOnlyChannels ?? []).includes(channel))
+    throw new GateError(`${channel} is the owner's to write in (reply.ownerOnlyChannels): no agent posts or drafts there; leave the question for the owner on the task`, 'owner');
+  const needsReview = Boolean(thread) || /^(?:remind|reminder|cutoff|doneaudit|deploy):/.test(key ?? '');
+  // An alert verdict in an alert channel answers a bot post, not a teammate: the review hold never covers it (FN 2026-12-09).
+  const alertReply = Boolean(thread) && (cfg.reply.alertChannels ?? []).includes(channel);
+  // A channel in reply.directChannels is never held: its posts go out at once (FN 2026-12-11, the team's own channels).
+  const direct = (cfg.reply.directChannels ?? []).includes(channel);
+  if (process.env.HQ_AGENT && needsReview && !alertReply && !direct && existsSync(ws('state', 'slack-review-required')))
+    throw new GateError('automatic replies and reminders are held (workspace/state/slack-review-required)', 'review');
+}
+
+/** Remember who sent a message, for `edit`. It never throws: the message is out, and a reported failure would send it twice. */
+function recordSent(source, id, { channel, thread, key }) {
+  try {
+    upsert('posted_messages', { source, id, channel, thread: thread ?? null, key: key ?? null, agent: process.env.HQ_AGENT || null, at: new Date().toISOString() }, 'source,id');
+  } catch (e) { console.error(`message ${id} is sent but not recorded, so it cannot be edited: ${e.message}`); }
+}
 
 /**
  * Answer an inbox item. Sends only when every gate passes; otherwise the text becomes a draft the owner sees on the board.
@@ -54,6 +80,7 @@ export async function reply(cfg, adapters, itemId, text, { confidence, dryRun = 
   }
   checkTags(cfg, it.source, text);
   const out = await chat.post({ channel: it.channel, thread: it.thread, text });
+  recordSent(chat.id, out.id, it);
   setStatus(it.ref, 'done', { note: `replied ${out.id}`, confidence });
   return { sent: true, id: out.id };
 }
@@ -74,19 +101,7 @@ export function nudgeBlocked(days, now = new Date()) {
 
 /** Post a new message to an allowed channel. `key` makes it once per day (reminders). */
 export async function post(cfg, adapters, { channel, thread, text, key, source, train, dryRun = false, digest = false }) {
-  if (stopped()) throw new GateError('workspace/STOP exists: nothing is sent', 'stopped');
-  if (!channelAllowed(cfg, channel)) throw new GateError(`channel ${channel} is not in reply.allowedChannels`);
-  // FN 2026-12-23: the release train posts nothing to chat, and nothing is drafted for the owner to send (the outbox is removed).
-  if (train || /^release:/.test(key ?? '')) throw new GateError('the release train posts nothing to chat; put it in the report or on the task', 'release-only');
-  if (process.env.HQ_AGENT && (cfg.reply.ownerOnlyChannels ?? []).includes(channel))
-    throw new GateError(`${channel} is the owner's to write in (reply.ownerOnlyChannels): no agent posts or drafts there; leave the question for the owner on the task`, 'owner');
-  const needsReview = Boolean(thread) || /^(?:remind|reminder|cutoff|doneaudit|deploy):/.test(key ?? '');
-  // An alert verdict in an alert channel answers a bot post, not a teammate: the review hold never covers it (FN 2026-12-09).
-  const alertReply = Boolean(thread) && (cfg.reply.alertChannels ?? []).includes(channel);
-  // A channel in reply.directChannels is never held: its posts go out at once (FN 2026-12-11, the team's own channels).
-  const direct = (cfg.reply.directChannels ?? []).includes(channel);
-  if (process.env.HQ_AGENT && needsReview && !alertReply && !direct && existsSync(ws('state', 'slack-review-required')))
-    throw new GateError('automatic replies and reminders are held (workspace/state/slack-review-required)', 'review');
+  checkChannel(cfg, { channel, thread, key, train });
   // One nudge to update tickets per reply.remindEveryDays (default 2), stuck-ticket reminder and Done audit together. Agents only.
   if (process.env.HQ_AGENT && !thread && TICKET_NUDGE.test(key ?? '')) {
     const why = nudgeBlocked(cfg.reply.remindEveryDays ?? 2);
@@ -110,7 +125,23 @@ export async function post(cfg, adapters, { channel, thread, text, key, source, 
   if (dayKey && !run('INSERT INTO sent (key, channel, at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING', dayKey, channel, new Date().toISOString()).changes) throw new GateError(`already sent today: ${key}`, 'duplicate');
   let out;
   try { out = await chat.post({ channel, thread, text }); } catch (e) { if (dayKey) run('DELETE FROM sent WHERE key = ?', dayKey); throw e; }
+  recordSent(chat.id, out.id, { channel, thread, key });
   return { sent: true, id: out.id };
+}
+
+/** Correct a sent message in place. `id` is the one `hq post` / `hq reply` printed; whose it is comes from the record, never the caller. */
+export async function edit(cfg, adapters, id, text, { dryRun = false } = {}) {
+  if (!text?.trim()) throw new GateError('empty text');
+  const agent = process.env.HQ_AGENT;
+  const msg = get('SELECT * FROM posted_messages WHERE id = ?', id ?? '');
+  if (!msg || (agent && msg.agent !== agent)) throw new GateError(`no record that ${agent ?? 'hq'} sent ${id}: only your own message, by the id hq post / hq reply printed, can be edited`, 'not-own');
+  checkChannel(cfg, msg);
+  const chat = capable(adapters, 'edit', msg.source);
+  if (!chat) throw new GateError(`no enabled adapter can edit on ${msg.source}`);
+  checkTags(cfg, chat.id, text);
+  if (dryRun) return { edited: false, dryRun: true };
+  await chat.edit({ id, text });
+  return { edited: true, id };
 }
 
 const localHour = (d) => d.getHours();

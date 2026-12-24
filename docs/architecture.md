@@ -38,6 +38,7 @@ Dependencies point inward: adapters and runners import `base.mjs` and the store 
 | `claims` | who works on which key until when | `hq claim` |
 | `sources` | last sync, last error, failures in a row per adapter | dispatcher, `hq sync` |
 | `sent` | daily dedupe keys of posted messages | gates |
+| `posted_messages` | which agent sent each message, for `hq edit` | gates |
 | `outcomes` | one verdict per judged session (outcome, worth, cause, fix, evidence, grounded) | the outcome judge |
 | `kv` | cursors, slot marks, the usage-limit reset | everyone |
 
@@ -65,7 +66,7 @@ tick()
 |---|---|
 | Agent → files / shell | `src/core/guard.mjs` (PreToolUse hook, fails closed); writable globs, protected paths, deny patterns |
 | Session → git commit | `src/core/commit-guard.mjs` (Pre/PostToolUse + SessionEnd hook, fails open): records which session edited which file (Edit/Write, and a Bash before/after snapshot) and refuses a commit that takes another live session's uncommitted edits; `HQ_COMMIT_SHARED=ok` overrides once the staged content is only yours |
-| Agent → people | `hq reply` / `hq post` gates; STOP; allowed channels; known tags; confidence → draft |
+| Agent → people | `hq reply` / `hq post` / `hq edit` (own messages only) gates; STOP; allowed channels; known tags; confidence → draft |
 | Browser → board | loopback without proxy headers is trusted; anything else needs Basic auth; POST same-origin only |
 | Internet → board | Cloudflare Tunnel (no open port); optionally Cloudflare Access |
 | Secrets | `.env` only; runner credentials passed to sessions, never stored or shown |

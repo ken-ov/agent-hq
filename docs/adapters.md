@@ -26,6 +26,9 @@ export default defineAdapter({
       async post({ channel, thread, text }) {          // optional: lets the gates answer here
         return { id: '...' };
       },
+      async edit({ id, text }) {                       // optional: lets `hq edit` correct a message `post` returned
+        return { id };
+      },
     };
   },
 });
@@ -61,7 +64,7 @@ Rules to keep the inbox right:
 
 - Incremental: keep a cursor with `kv()`; the dispatcher calls `sync()` every few minutes.
 - Respect rate limits: page sequentially when the API is tiered; `Promise.all` only across independent resources.
-- Read-only unless the adapter offers `post` / `createIssue`; writes happen only through the gates.
+- Read-only unless the adapter offers `post` / `edit` / `createIssue`; writes happen only through the gates.
 - No secret in a thrown error message (errors are shown on the board).
 - A test with a mocked `fetch` (see the Slack case in `test/adapters.test.mjs`).
 

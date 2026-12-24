@@ -64,6 +64,17 @@ test('slack: messages, threads and mentions are normalized (mocked API)', async 
   assert.ok(calls.includes('/api/conversations.replies'));
 });
 
+test('slack: edit changes one message by its id, formatted like a post (mocked API)', async () => {
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => { calls.push([String(url), JSON.parse(init.body)]); return new Response(JSON.stringify({ ok: true, channel: 'C0123456', ts: '1700000000.000100' })); };
+  try {
+    const { ready } = loadAdapters({ ...DEFAULTS, adapters: { slack: { enabled: true } } }, { SLACK_TOKEN: 'test' });
+    assert.deepEqual(await ready[0].edit({ id: 'C0123456:1700000000.000100', text: 'fixed' }), { id: 'C0123456:1700000000.000100' });
+  } finally { globalThis.fetch = realFetch; }
+  assert.deepEqual(calls, [['https://slack.com/api/chat.update', { channel: 'C0123456', ts: '1700000000.000100', text: 'fixed', parse: 'none' }]]);
+});
+
 test('sentry: an issue keeps its userCount as users (an older store gains the column on open)', async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify([

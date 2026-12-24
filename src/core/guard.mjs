@@ -14,7 +14,7 @@ import { prodWriteRefusal } from './prod-write.mjs';
 import { releaseMergeRefusal } from './release-pr.mjs';
 import { doneMoveKey, doneRefusal } from './done-gate.mjs';
 
-export const DEFAULT_PROTECTED = ['hq.config.json', '.env', '.env.*', 'src/**', 'bin/**', 'playbook/expectations.md', 'playbook/roles.md', 'playbook/rules/**', 'playbook/judge.md'];
+export const DEFAULT_PROTECTED = ['hq.config.json', '.env', '.env.*', 'src/**', 'bin/**', 'playbook/expectations.md', 'playbook/roles.md', 'playbook/rules/**', 'playbook/judge.md', 'workspace/state/hq.db*'];
 
 export const DEFAULT_DENY = [
   { pattern: 'git\\s+push\\s+.*(--force\\b|-f\\b|--force-with-lease)', why: 'force push rewrites shared history' },
@@ -23,7 +23,10 @@ export const DEFAULT_DENY = [
   { pattern: '\\brm\\s+-\\w*r\\w*f?\\s+(/|~|\\$HOME)(\\s|$)', why: 'recursive delete of a root or home directory' },
   { pattern: '\\bgh\\s+pr\\s+merge\\b', why: 'merging is the owner\'s or a reviewer\'s call; set agent.allowMerge to permit it ("release": release-please PRs only)' , unless: 'allowMerge' },
   { pattern: '(curl|wget)[^|]*\\|\\s*(ba|z)?sh', why: 'piping a download into a shell' },
-  { pattern: 'chat\\.postMessage|hooks\\.slack\\.com|api\\.telegram\\.org/bot', why: 'post through `hq post` / `hq reply`, which carry the gates' },
+  { pattern: 'chat\\.(postMessage|update|delete)\\b|hooks\\.slack\\.com|api\\.telegram\\.org/bot', why: 'post through `hq post` / `hq reply` and correct with `hq edit`, which carry the gates' },
+  // `hq edit` trusts the record of who sent a message (gates.mjs) and the session's identity: neither is the agent's to write.
+  { pattern: '\\b(insert|replace|update|delete|drop|alter)\\b[\\s\\S]*\\bposted_messages\\b', why: 'the record of sent messages is written by the gates only' },
+  { pattern: '(\\bHQ_(AGENT|DB|HOME)=|\\bunset\\s+HQ_AGENT\\b|-u\\s*HQ_AGENT\\b)[\\s\\S]*\\bhq(\\.mjs)?["\']?\\s+edit\\b', why: '`hq edit` runs as the session it is called from' },
 ];
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);

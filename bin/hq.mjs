@@ -38,6 +38,7 @@ Read (agents start here)
 Act (every write goes through a gate)
   hq reply <item> --confidence 0.9 [--dry-run] -       text on stdin; below reply.minConfidence it becomes a draft
   hq post --channel <c> [--thread t] [--key k] [--dry-run] -
+  hq edit <channel>:<ts> <text> | -     correct a message you sent (the id hq post / hq reply printed); [--dry-run] last
   hq done <item> [--note ".."]    hq dismiss <item> --note ".."
   hq claim <KEY> [--what ".."] [--owner id] [--hours 4]    hq release <KEY>
   hq log --agent <id> --result done|partial|idle|failed|stopped [--summary ".."] -   (report on stdin, <= 30 lines)
@@ -258,6 +259,13 @@ const commands = {
     const { post } = await import('../src/core/gates.mjs');
     if (!f.channel || !f.stdin) die('usage: echo "text" | hq post --channel <c> [--thread t] [--key k] -');
     print(await post(cfg, adapters, { channel: f.channel, thread: f.thread, key: f.key, source: f.source, train: f.train, text: await stdin(), dryRun: Boolean(f['dry-run']) }));
+  },
+  async edit() {
+    const { cfg, adapters } = await context();
+    const { edit } = await import('../src/core/gates.mjs');
+    const [id, ...words] = f._;
+    if (!id || (!f.stdin && !words.length)) die('usage: hq edit <channel>:<ts> "<text>"   (or: echo "text" | hq edit <channel>:<ts> -)');
+    print(await edit(cfg, adapters, id, f.stdin ? await stdin() : words.join(' '), { dryRun: Boolean(f['dry-run']) }));
   },
   async done() { const { setStatus } = await import('../src/core/inbox.mjs'); print(setStatus(f._[0], 'done', { note: f.note, dropDraft: Boolean(f['drop-draft']) })); },
   async dismiss() {

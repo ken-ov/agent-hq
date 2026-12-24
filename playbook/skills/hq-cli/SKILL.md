@@ -24,6 +24,7 @@ The local store (`workspace/state/hq.db`) already holds chat, tracker, alert and
 | `hq release <KEY>` | Give it back when done. |
 | `hq reply <item> --confidence 0.9 -` | Answer (text on stdin). Posts only above the confidence threshold and in an allowed channel; otherwise a draft for the owner. |
 | `hq post --channel <name> [--thread <id>] [--key <k>] -` | Post through the gate (see the post-message skill). |
+| `hq edit <channel>:<ts> -` | Correct a message you sent (the id `hq post` / `hq reply` printed). |
 | `hq done <item> [--note "..."]` / `hq dismiss <item> --note "..."` | Close an item. |
 | `hq lesson "<text>"` | Record a lesson. |
 | `hq redo add --to <agent> "<what>"` / `hq redo close R-<n>` | Send work back to an agent / close it after re-grading. |
@@ -34,5 +35,5 @@ The local store (`workspace/state/hq.db`) already holds chat, tracker, alert and
 
 ## Rules
 - `workspace/STOP` exists → do nothing.
-- Never post to chat except through `hq reply` / `hq post`.
+- Never post to chat except through `hq reply` / `hq post` / `hq edit`.
 - Claim before you work; release after.
