@@ -7,12 +7,15 @@ import { liveReport as teamActivity, render as renderTeamActivity } from './team
 
 const one = (s, n = 160) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-export function brief(cfg, { role, agent } = {}) {
+export function brief(cfg, { role, agent, task = false } = {}) {
   const out = [];
   if (stopped()) out.push('**STOP is on (workspace/STOP): do nothing but log the run as stopped.**', '');
   const redo = redoItems().filter((r) => r.status === 'open' && (!agent || r.to === agent));
   if (redo.length) out.push('## Redo first', ...redo.map((r) => `- ${r.id} (${r.to}): ${one(r.what)}`), '');
-  const items = openItems({ role });
+  // A session that works one task leaves the inbox and every other task to the agent's own run: it gets redo, claims and stale sources.
+  const items = task ? [] : openItems({ role });
+  if (task) out.push('Task session: the inbox, the open tasks and team activity are left out (the agent\'s own run works them); `hq brief` prints them.', '');
+  else {
   out.push(`## Inbox${role ? ` (${role})` : ''}: ${items.length} open`);
   for (const i of items.slice(0, 25)) out.push(`- #${i.id} [${i.kind}] ${one(i.who, 40)}: ${one(i.summary)}${i.status === 'drafted' ? ' (draft waiting for the owner)' : ''}`);
   out.push('');
@@ -29,6 +32,7 @@ export function brief(cfg, { role, agent } = {}) {
   if ((!role || role === 'pm') && Object.keys(cfg.team ?? {}).length) {
     const lines = renderTeamActivity(teamActivity(cfg), { brief: true, silentHours: cfg.teamActivity?.silentHours });
     out.push('## Team activity (newest evidence per teammate, `hq team`)', ...lines, '');
+  }
   }
   const c = claims();
   if (c.length) out.push('## Claimed (do not work these)', ...c.map((x) => `- ${x.key}: ${x.owner}${x.what ? ` (${one(x.what, 60)})` : ''} until ${x.until.slice(11, 16)}`), '');

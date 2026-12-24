@@ -263,7 +263,7 @@ export function composePrompt(cfg, agent, reason) {
     read('playbook/expectations.md'),
     procedure,
     `## This run\n- Agent: \`${agent.id}\` (${agent.kind ?? 'builder'}), working for ${cfg.owner.name}.\n- Why now: ${reason}.\n- \`hq\` means \`${hq}\`. End with \`hq log --agent ${agent.id} ...\`.\n${taskJob(reason) ? taskLine(taskJob(reason)) + backlogLine(taskJob(reason)) + resumeLine(taskJob(reason)) + askLine(taskJob(reason)) + twinLine(taskJob(reason)) + unstickLine(agent, taskJob(reason)) : ''}`,
-    `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id })}`,
+    `## Brief\n${brief(cfg, { role: agent.roles?.length === 1 ? agent.roles[0] : undefined, agent: agent.id, task: Boolean(taskJob(reason)) })}`,
     items && `## Items this run is for (full context)\n${items}`,
   ].filter(Boolean).join('\n\n---\n\n');
 }

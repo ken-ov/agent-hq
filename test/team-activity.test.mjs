@@ -65,6 +65,10 @@ test('team activity reads the store for the configured team, and the brief shows
   assert.equal(rows[0].newest.source, 'demo message');
   assert.equal(rows[0].open[0].blocker, 'Blocked');
   assert.match(brief(cfg), /## Team activity[\s\S]*- Alice: demo message .* · open 1 \(blocked: TA-1\)/);
+  // A session that works one task is not sent the inbox, the open tasks or team activity: one line says where they are.
+  const forTask = brief(cfg, { task: true });
+  assert.ok(!/## Team activity|## Inbox|## Tasks|## Tracker issues/.test(forTask));
+  assert.match(forTask, /Task session: .*`hq brief` prints them/);
 });
 
 test('team activity: a task note with blocker, owner and next, newer than the issue update and under noteDays old, names the blocker; older than the issue, partial or expired does not', () => {

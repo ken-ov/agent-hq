@@ -30,7 +30,7 @@ Run
   hq sync [adapter...]            refresh the store now, then re-derive the inbox
 
 Read (agents start here)
-  hq brief [--role pm|ta|devops] [--agent id]
+  hq brief [--role pm|ta|devops] [--agent id] [--for task]
   hq inbox [--role r] [--json]    hq show <item>    hq search <words>    hq who <name>
   hq status [--json]              sources, queue, claims, last run per agent
   hq team [--json]                per teammate: newest message or comment, its age in working hours, open tasks and blockers
@@ -213,7 +213,7 @@ const commands = {
     }));
     print({ ...Object.fromEntries(results), inbox: derive(cfg) });
   },
-  async brief() { const { brief } = await import('../src/core/brief.mjs'); print(brief(loadConfig(), { role: f.role, agent: f.agent })); },
+  async brief() { const { brief } = await import('../src/core/brief.mjs'); print(brief(loadConfig(), { role: f.role, agent: f.agent, task: f.for === 'task' })); },
   async team() {
     const { liveReport, render } = await import('../src/core/team-activity.mjs');
     const cfg = loadConfig();
