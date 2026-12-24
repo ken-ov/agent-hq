@@ -42,6 +42,7 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
     "timeoutMin": 60,                      // a session is killed after this
     "args": ["--permission-mode", "acceptEdits"],   // extra CLI flags (claude-code)
     "tools": ["Bash", "Read", "Edit", "Write", "Agent", "Skill", "ToolSearch"],   // (claude-code, optional) built-in tools a session starts with; default: the list in src/runners/claude-code.mjs; false = all
+    "nameOnlySkills": ["caveman"],         // (claude-code, optional) skills a session lists by name only, without the description; still loaded when called by name. Default: none
     "command": ["codex", "exec", "-"],     // (command runner) argv; prompt on stdin; {agent} {model} replaced
     "askCommand": ["codex", "exec", "-"]   // (command runner, optional) one tool-less call for the outcome judge
   },

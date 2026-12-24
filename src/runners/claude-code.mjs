@@ -31,11 +31,17 @@ export const toolArgs = (tools) => (tools === false ? [] : ['--tools', (Array.is
  * compaction only and prints the batching rules again, which the summary drops (src/core/after-compact.mjs). The third hands the
  * batching rule to every subagent: its brief is written by the parent session and it reads no procedure file.
  */
-export const GUARD_SETTINGS = JSON.stringify({ disableBundledSkills: true, syncClaudeAiSkills: false, hooks: {
+/**
+ * `runner.nameOnlySkills` in hq.config.json: skills a session lists by name only. The skill list is re-read on every turn; a skill
+ * named here keeps its name and still loads when called by name, only its description (the text that makes a session reach for it
+ * unasked) is not sent. Name only skills your agents never call; a rule skill an agent must reach for stays out of the list.
+ */
+export const guardSettings = (nameOnlySkills = []) => JSON.stringify({ disableBundledSkills: true, syncClaudeAiSkills: false, ...(nameOnlySkills.length ? { skillOverrides: Object.fromEntries(nameOnlySkills.map((n) => [n, 'name-only'])) } : {}), hooks: {
   SubagentStart: [{ hooks: [{ type: 'command', command: `printf '%s' '${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: BATCH_NOTICE } })}'` }] }],
   PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `"${process.execPath}" "${GUARD}"` }] }],
   SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: `"${process.execPath}" "${AFTER_COMPACT}"` }] }],
 } });
+export const GUARD_SETTINGS = guardSettings();
 
 export default defineRunner({
   id: 'claude-code',
@@ -44,7 +50,7 @@ export default defineRunner({
       resumes: true, // start({ resume }) continues that session id (src/core/resume.mjs)
       // stream-json: every tool call and the token use arrive as lines, so the trace sees the whole session, not a 64 KB tail.
       start({ agent, prompt, env, cwd, onLine, resume }) {
-        const args = ['-p', ...(resume ? ['--resume', resume] : []), '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), ...(agent.browser ? ['--chrome'] : []), ...toolArgs(options.tools), '--settings', GUARD_SETTINGS,
+        const args = ['-p', ...(resume ? ['--resume', resume] : []), '--model', agent.model ?? options.model ?? 'sonnet', ...(agent.effort ? ['--effort', agent.effort] : []), ...(agent.browser ? ['--chrome'] : []), ...toolArgs(options.tools), '--settings', guardSettings(options.nameOnlySkills),
           '--output-format', 'stream-json', '--verbose', ...(options.args ?? ['--permission-mode', 'acceptEdits'])];
         const trace = claudeStreamTrace();
         // A builder runs its subagents in the foreground: a headless session that ends its turn while a background subagent is still
