@@ -6,7 +6,7 @@ import { run, get, kv } from '../src/core/store.mjs';
 import { init, logRun } from '../src/core/workspace.mjs';
 import { claudeStreamTrace, textTrace, shellWrites } from '../src/runners/trace.mjs';
 import { dossier, parseVerdict, pending, judgePending, judgeDue } from '../src/core/judge.mjs';
-import { tally, changeEffect, effect, effectText } from '../src/core/effect.mjs';
+import { tally, changeEffect, effect, effectText, promptWeight } from '../src/core/effect.mjs';
 import { failsInRow, attention, stageOf, agentsHealth } from '../src/core/health.mjs';
 import { authError } from '../src/core/dispatcher.mjs';
 
@@ -171,4 +171,14 @@ test('short sessions are named by the job kinds behind them (reasonKinds, kindCo
   assert.match(e.machine.tinyKinds, /\balert \d+/);
   assert.match(effectText(e), /under 4 min \(kinds: [^)]*alert/);
   run('DELETE FROM jobs WHERE id = ?', id);
+});
+
+test('a prompt that was sent too long is named with its largest parts; the files it was built from are not what is weighed', () => {
+  const long = `rules\n## Brief\n${'b'.repeat(50 * 1024)}\n## Procedure\n${'p'.repeat(4 * 1024)}`;
+  const w = promptWeight([{ routine: 'developer', prompt: long }, { routine: 'scout', prompt: 'short' }]);
+  assert.equal(w.length, 1);
+  assert.equal(w[0].agent, 'developer');
+  assert.equal(w[0].kb, 54);
+  assert.match(w[0].top, /^Brief 50\.0 KB; Procedure 4\.0 KB/);
+  assert.match(effectText({ ...effect(cfg), prompts: w }), /Prompt too long, developer: its 1 session\(s\) each started with a 54 KB prompt/);
 });

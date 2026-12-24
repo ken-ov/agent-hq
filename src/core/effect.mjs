@@ -91,6 +91,21 @@ export function machine(hours = 24, nowMs = Date.now()) {
   };
 }
 
+/** A sent prompt may average this many KB per agent before `hq effect` says so: the session re-reads it on every turn. */
+export const PROMPT_LIMIT_KB = 45;
+
+/** Pure: [{ routine, prompt }] -> the agents whose sent prompts average over the limit [{ agent, sessions, kb, top }], top = largest `## ` parts. */
+export function promptWeight(rows = [], limitKb = PROMPT_LIMIT_KB) {
+  return Object.entries(Object.groupBy(rows, (r) => r.routine)).flatMap(([agent, l]) => {
+    const kb = l.reduce((s, r) => s + r.prompt.length, 0) / l.length / 1024;
+    if (kb <= limitKb) return [];
+    const sum = {};
+    for (const r of l) for (const p of r.prompt.split(/\n(?=## )/)) { const t = p.startsWith('## ') ? p.split('\n')[0].slice(3, 60) : 'opening'; sum[t] = (sum[t] ?? 0) + p.length; }
+    const top = Object.entries(sum).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t, c]) => `${t} ${(c / l.length / 1024).toFixed(1)} KB`).join('; ');
+    return [{ agent, sessions: l.length, kb: Math.round(kb), top }];
+  });
+}
+
 const one = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 /** Everything `hq effect` and the board's Effectiveness view show. */
@@ -121,6 +136,8 @@ export function effect(cfg, { days = 7, now = Date.now() } = {}) {
     rows: rows.slice(0, 60).map((r) => ({ job: r.job, agent: r.agent, ended: r.ended, minutes: r.minutes, tokens: r.tokens, reason: one(r.reason, 120), outcome: r.outcome, worth: r.worth, what: r.what, cause: r.cause, why: r.why, fix: r.fix, evidence: r.evidence, confidence: r.confidence })),
     changes: ch.map((c) => changeEffect(c, rows, now, ch)).slice(0, 40),
     machine: machine(24, now),
+    // The prompt each session was really sent (the sessions table), not the size of the prompt files it was built from.
+    prompts: promptWeight(all("SELECT routine, prompt FROM sessions WHERE prompt IS NOT NULL AND prompt != '' AND created_at >= ?", since)),
   };
 }
 
@@ -135,5 +152,6 @@ export function effectText(e) {
     ...(e.causes.length ? ['Where the waste is:', ...e.causes.map((c) => `- ${c.cause}: ${c.n} sessions, ${k(c.tokens)} tokens, ${c.minutes} min, ${c.recent} in the last ${RECENT_H} h (${c.help})`)] : []),
     ...(e.fixes.length ? ['What to fix (the judge, newest first):', ...e.fixes.slice(0, 5).map((f) => `- ${f.agent}: ${f.fix}`)] : []),
     `Machine counts, last ${m.hours} h: ${m.sessions} sessions, ${m.idleChecks} idle gate checks, ${m.failed} failed, ${m.minutes} min, ${k(m.tokens)} tokens, ${m.tiny} under 4 min${m.tinyKinds ? ` (kinds: ${m.tinyKinds})` : ''}, oldest queued job ${m.backlogH} h`,
+    ...(e.prompts ?? []).map((p) => `Prompt too long, ${p.agent}: its ${p.sessions} session(s) each started with a ${p.kb} KB prompt (limit ${PROMPT_LIMIT_KB}), re-read on every turn; largest parts: ${p.top}. Cut what that agent does not act on, keep the rules`),
   ].join('\n');
 }
