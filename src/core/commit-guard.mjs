@@ -11,7 +11,8 @@
 //     over BASH_WINDOW_MS, nor when another session recorded that file inside the window); a file no longer dirty is
 //     dropped; after this session's own commit, the committed files are no longer its.
 //   SessionEnd: the session's files are released.
-// A session is live until SessionEnd or until neither its edit nor its transcript moved for STALE_MS.
+// A session is live until SessionEnd or until neither its edit nor its transcript moved for STALE_MS. A session an hq engine started
+// (HQ_SESSION_ID) goes by that id in every agent process under it, and its edits are free once the engine's hq.db says it ended.
 // Ledger: <git dir>/commit-guard.json (never committed). `<repo>/.commit-guard-ignore` lists globs that machines write
 // (state files): they are never attributed from a Bash snapshot.
 // Fails open: an error never blocks a tool call. Projects that copy this file keep the copies identical (a test compares them).
@@ -34,6 +35,8 @@ export const OVERRIDE = 'HQ_COMMIT_SHARED=ok';
 /** Put in front of `git commit` to also take files another session staged. Only when the user asked for that commit. */
 export const OVERRIDE_ALL = 'HQ_COMMIT_SHARED=all';
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/** The repo that holds this file. */
+const HOME_REPO = (() => { let d = dirname(fileURLToPath(import.meta.url)); while (d !== dirname(d) && !existsSync(join(d, '.git'))) d = dirname(d); return d; })();
 
 /** Shell words of a command; the operators && || ; | & and newline are tokens of their own ({op}). Quotes are removed,
  *  `$( … )` stays inside its word. Rough, but enough to find `cd`, `git add` and `git commit` and their paths. */
@@ -120,9 +123,9 @@ export function commitFiles(plan, dirty, staged) {
 export const live = (e, nowMs, transcriptMs = 0) => nowMs - Math.max(Date.parse(e.at) || 0, transcriptMs) < STALE_MS && !e.ended;
 
 /** Pure: [{file, session, at}] for each file in `files` that another live session (≠ sid) has edited and not committed. */
-export function blockers(ledger, files, sid, nowMs, transcriptMs = () => 0) {
+export function blockers(ledger, files, sid, nowMs, transcriptMs = () => 0, over = () => false) {
   const hits = [];
-  for (const f of files) for (const [other, e] of Object.entries(ledger[f] ?? {})) if (other !== sid && live(e, nowMs, transcriptMs(e))) hits.push({ file: f, session: other, at: e.at });
+  for (const f of files) for (const [other, e] of Object.entries(ledger[f] ?? {})) if (other !== sid && live(e, nowMs, transcriptMs(e)) && !over(other, e.at)) hits.push({ file: f, session: other, at: e.at });
   return hits;
 }
 
@@ -191,6 +194,26 @@ const snapFile = (repo, sid, id) => {
 
 function own(l, file, sid, tp, nowIso) { (l[file] ??= {})[sid] = { at: nowIso, transcript: tp ?? null }; }
 
+/** For a script that has just written a whole file: it is this session's alone, whatever another session's Bash snapshot says. */
+export function claim(repo, file, sid) {
+  const l = readLedger(repo); l[file] = {}; own(l, file, sid, null, new Date().toISOString()); writeLedger(repo, l);
+}
+
+/** (sid, at) -> does an hq.db (the engine's this file belongs to, or `repo`'s) say the session ended after its edit at `at`? No when
+ *  there is no store, for an id no store knows (an interactive session), or when someone went on with the session by hand. */
+function overIn(repo) {
+  const stores = process.env.HQ_DB ? [process.env.HQ_DB] : [HOME_REPO, repo].flatMap((d) => [join(d, 'state/hq.db'), join(d, 'workspace/state/hq.db')]);
+  return (sid, at) => {
+    for (const f of stores.filter((s) => existsSync(s))) {
+      try {
+        const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(f, { readOnly: true }); // loaded only here: most calls need no store
+        try { const row = db.prepare('SELECT status, ended_at FROM sessions WHERE id = ?').get(sid); if (row) return row.status !== 'in-process' && !(at > row.ended_at); } finally { db.close(); }
+      } catch { /* no sessions in this store, or it cannot be read: the rule without a store applies */ }
+    }
+    return false;
+  };
+}
+
 /** The hook for one repo. Returns a refusal text to block the call, else null. */
 export function handle(repo, input, now = Date.now()) { // `now` is injectable for tests
   const { hook_event_name: ev, session_id: sid, tool_name: tool, tool_input: ti = {}, tool_use_id: tuid, transcript_path: tp } = input;
@@ -224,7 +247,7 @@ export function handle(repo, input, now = Date.now()) { // `now` is injectable f
     if (foreign.length) return refusalStaged(foreign);
     if (plan.override) return null;
     const files = commitFiles(plan, dirty, staged);
-    const hits = blockers(ledger, files, sid, now, (e) => mtime(e.transcript));
+    const hits = blockers(ledger, files, sid, now, (e) => mtime(e.transcript), overIn(repo));
     return hits.length ? refusal(hits) : null;
   }
   if (ev === 'PostToolUse') {
@@ -254,12 +277,13 @@ export function handle(repo, input, now = Date.now()) { // `now` is injectable f
 
 /** The dirty files of `repo` that a live session other than `except` holds (for a script that commits everything). */
 export function held(repo, except = null, now = Date.now()) {
-  const dirty = dirtyFiles(repo); const l = readLedger(repo);
-  return Object.keys(l).filter((f) => f in dirty && Object.entries(l[f]).some(([sid, e]) => sid !== except && live(e, now, mtime(e.transcript)))).sort();
+  const dirty = dirtyFiles(repo); const l = readLedger(repo); const over = overIn(repo);
+  return Object.keys(l).filter((f) => f in dirty && Object.entries(l[f]).some(([sid, e]) => sid !== except && live(e, now, mtime(e.transcript)) && !over(sid, e.at))).sort();
 }
 
 const isMain = (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
 if (isMain) {
+  process.removeAllListeners('warning'); // Node 22 calls node:sqlite experimental on stderr, where the refusal goes
   if (process.argv[2] === 'held') {
     const a = process.argv.slice(3); const ex = a.indexOf('--except');
     const except = ex >= 0 ? a[ex + 1] || null : null;
@@ -268,9 +292,13 @@ if (isMain) {
   }
   try {
     const input = JSON.parse(readFileSync(0, 'utf8'));
-    const here = dirname(fileURLToPath(import.meta.url));
-    let def = here; while (def !== dirname(def) && !existsSync(join(def, '.git'))) def = dirname(def);
-    const repos = (process.argv.slice(2).length ? process.argv.slice(2) : [def]).map((r) => { try { return realpathSync(resolve(r.replace(/^~(?=\/|$)/, homedir()))); } catch { return null; } }).filter((r) => r && existsSync(join(r, '.git'))); // a folder that is no git repo is skipped
+    const hq = process.env.HQ_SESSION_ID;
+    if (hq && hq !== input.session_id) {
+      if (input.hook_event_name === 'SessionEnd') process.exit(0); // an agent process under the session ended, not the session
+      input.session_id = hq;
+      if (input.transcript_path) input.transcript_path = join(dirname(input.transcript_path), `${hq}.jsonl`);
+    }
+    const repos = (process.argv.slice(2).length ? process.argv.slice(2) : [HOME_REPO]).map((r) => { try { return realpathSync(resolve(r.replace(/^~(?=\/|$)/, homedir()))); } catch { return null; } }).filter((r) => r && existsSync(join(r, '.git'))); // a folder that is no git repo is skipped
     const refusals = [];
     for (const r of repos) { try { const why = handle(r, input); if (why) refusals.push(why); } catch (e) { console.error(`commit-guard: ${r}: ${e.message} (not blocking)`); } }
     if (refusals.length) { console.error(refusals.join('\n\n')); process.exit(2); }

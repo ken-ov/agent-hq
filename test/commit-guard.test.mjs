@@ -26,7 +26,7 @@ test('one session may not commit another live session\'s uncommitted edits; its 
   const R = realpathSync(mkdtempSync(join(tmpdir(), 'cg-')));
   const sh = (c) => execSync(c, { cwd: R, stdio: 'pipe' }).toString();
   sh('git init -q && git config user.email t@x && git config user.name t && printf a > a.txt && printf b > b.txt && git add -A && git commit -qm init');
-  const hook = (input) => spawnSync(process.execPath, [HOOK, R], { input: JSON.stringify({ cwd: R, ...input }), encoding: 'utf8' });
+  const hook = (input) => spawnSync(process.execPath, [HOOK, R], { input: JSON.stringify({ cwd: R, ...input }), encoding: 'utf8', env: { ...process.env, HQ_SESSION_ID: undefined } });
   const bash = (sid, command, id) => {
     const pre = hook({ hook_event_name: 'PreToolUse', session_id: sid, tool_name: 'Bash', tool_use_id: id, tool_input: { command } });
     if (pre.status === 2) return pre;
@@ -75,7 +75,7 @@ test('a file another session staged stops the commit, also past the override; un
   assert.deepEqual(foreignStaged({ paths: ['sub'] }, ['sub/x', 'mine', 'state/s.json', 'other'], { mine: { two: {} }, other: { one: {} } }, 'two', [/^state\//]), ['other']);
   const R = realpathSync(mkdtempSync(join(tmpdir(), 'cg-')));
   const sh = (c) => execSync(c, { cwd: R, stdio: 'pipe' }).toString();
-  const hook = (input) => spawnSync(process.execPath, [HOOK, R], { input: JSON.stringify({ cwd: R, ...input }), encoding: 'utf8' });
+  const hook = (input) => spawnSync(process.execPath, [HOOK, R], { input: JSON.stringify({ cwd: R, ...input }), encoding: 'utf8', env: { ...process.env, HQ_SESSION_ID: undefined } });
   const bash = (sid, command, id) => {
     const pre = hook({ hook_event_name: 'PreToolUse', session_id: sid, tool_name: 'Bash', tool_use_id: id, tool_input: { command } });
     if (pre.status === 2) return pre;
