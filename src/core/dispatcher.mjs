@@ -17,7 +17,7 @@ import { all, get, run, kv } from './store.mjs';
 import { derive, waitingThreads } from './inbox.mjs';
 import { sourceOk, sourceFailed, releaseOwner, claims } from './board.mjs';
 import { brief } from './brief.mjs';
-import { unfinished, watching, stopped, redoItems, logRun, tasks as taskFiles, spentStuck } from './workspace.mjs';
+import { unfinished, watching, stopped, redoItems, logRun, tasks as taskFiles, spentStuck, parkOver } from './workspace.mjs';
 import { judgeDue, judgePending } from './judge.mjs';
 import { answeredDue, judgeAnswered } from './answered.mjs';
 import { orderReverts } from './evolve.mjs';
@@ -140,20 +140,32 @@ export function withLive(t, merged, now = Date.now()) {
   if ((t.stuck.match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).some((k) => k !== t.key)) return t;
   return { ...t, live: `${merged.pr}, ${merged.at.slice(0, 10)}`, drift: true };
 }
-/** The task files, a stuck line whose blocker is closed read as gone: `freed` = that key (workspace.mjs spentStuck). A parked task stays as it is. */
+/**
+ * The task files, compared with the tasks their lines name. A stuck line whose blocker is closed reads as gone: `freed` = that key
+ * (workspace.mjs spentStuck). A parked task stays as it is, `over` = the tasks it named, all closed now (workspace.mjs parkOver).
+ */
 function tasks(now = Date.now()) {
   const merged = JSON.parse(kv('prod-merges') ?? '{}');
   const files = taskFiles();
-  const closed = files.some((t) => t.stuck && !t.parked) ? new Set(all("SELECT key FROM issues WHERE state_type IN ('completed', 'canceled', 'duplicate')").map((i) => i.key)) : new Set();
-  return files.map((t) => { const freed = t.parked ? null : spentStuck(t, closed); return withLive(freed ? { ...t, stuck: '', freed } : t, merged[t.key], now); });
+  const issues = files.some((t) => t.stuck || t.parked)
+    ? all("SELECT key, CASE WHEN state_type IN ('completed', 'canceled', 'duplicate') THEN coalesce(moved_at, updated_at, '') END AS closed FROM issues ORDER BY closed IS NOT NULL") : [];
+  const closedAt = new Map(issues.map((i) => [i.key, i.closed]));
+  const closed = new Set(issues.filter((i) => i.closed !== null).map((i) => i.key));
+  return files.map((t) => {
+    if (t.parked) return { ...t, over: parkOver(t, closedAt) };
+    const freed = spentStuck(t, closed);
+    return withLive(freed ? { ...t, stuck: '', freed } : t, merged[t.key], now);
+  });
 }
 /** Pure: live on production, not closed, and only a stuck line or a forgotten status in the way: a session closes it, or parks it with who owes what. */
 const toClose = (t, now) => Boolean(t.live && (t.stuck || t.drift)) && t.stage !== 'done' && !t.parked && !watching(t, now);
-/** A parked task is looked at again this many days after its file or its session last moved, or on the later day its line names. */
+/** A parked task is looked at again this many days after its file or its session last moved, on the later day its line names, or when every task it names is closed. */
 export const PARKED_LOOK_DAYS = 7;
 /** Pure: is the look due? What it waits for can happen with nobody told (FN 2026-12-24: 80 minutes after the last check, unseen for 3 days). */
-export function parkedDue(t, seenAt, now = Date.now()) {
+export function parkedDue(t, seenAt, now = Date.now(), begunAt = seenAt) {
   if (!t?.parked || t.stage === 'done') return false;
+  // Closed since its last session began (one that ran at the time may have read it open): one look now, not after the week.
+  if (t.over && t.over.at >= (Date.parse(begunAt ?? '') || 0)) return true;
   const last = Math.max(t.mtime, Date.parse(seenAt ?? '') || 0); const day = (ms) => new Date(ms).toISOString().slice(0, 10);
   const named = (t.parked.match(/\b20\d\d-\d\d-\d\d\b/g) ?? []).filter((d) => d > day(last)).sort()[0];
   return named ? named <= day(now) : now - last >= PARKED_LOOK_DAYS * 864e5;
@@ -184,16 +196,18 @@ export function dropOffProjectJobs(agent) {
 export function todoKeys(agent, d = new Date()) {
   if (!agent.taskSessions) return [];
   const opt = { ...TASK_SESSIONS, ...(agent.taskSessions === true ? {} : agent.taskSessions) };
-  const rows = all("SELECT reason, status, coalesce(ended, started, created) AS at FROM jobs WHERE agent = ? AND reason LIKE 'todo %' ORDER BY id", agent.id);
+  const rows = all("SELECT reason, status, coalesce(ended, started, created) AS at, coalesce(started, created) AS begun FROM jobs WHERE agent = ? AND reason LIKE 'todo %' ORDER BY id", agent.id);
   const live = rows.filter((r) => r.status === 'queued' || r.status === 'running').map((r) => taskJob(r.reason));
   const seen = Object.fromEntries(rows.map((r) => [taskJob(r.reason), r.at]));
+  const begun = Object.fromEntries(rows.map((r) => [taskJob(r.reason), r.begun]));
   const held = new Set(claims().filter((c) => !c.owner.startsWith(`${agent.id}@`)).map((c) => c.key));
   const issues = all('SELECT key, state_type, plan FROM issues').map((i) => ({ ...i, plan: i.plan ? JSON.parse(i.plan) : {} }));
   const off = new Set(issues.filter((i) => offProject(i.plan)).map((i) => i.key)); // a planned or canceled project: not worked (backlog.mjs offProject)
   const capped = overStuck(agent, d).map((o) => o.key).filter((k) => !held.has(k) && !off.has(k)); // past the stuck cap: first in line, to be decided
   const inBacklog = new Set(issues.filter((i) => i.state_type === 'backlog' || (opt.backlogWip > 0 && lowTodo(i.plan))).map((i) => i.key));
   const mine = tasks(d.getTime()).filter((t) => !off.has(t.key));
-  const open = mine.filter((t) => t.stage === 'todo' && !watching(t, d.getTime()) && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
+  // A freed task goes on whatever its status says: only todo was read here, so a blocked or review one never got a session again.
+  const open = mine.filter((t) => (t.stage === 'todo' || (t.freed && t.stage !== 'done' && !unfinished(t))) && !watching(t, d.getTime()) && !t.stuck && !t.parked && (!t.owner || t.owner === agent.id) && !held.has(t.key)).sort((a, b) => a.mtime - b.mtime);
   const todo = open.filter((t) => !inBacklog.has(t.key)).map((t) => t.key);
   // A teammate waits on a task with an `ask:` line: it goes right after the capped keys. Filed and left in the plain todo order,
   // such asks were built only when the owner pushed (seen live: twice in ten days).
@@ -209,7 +223,7 @@ export function todoKeys(agent, d = new Date()) {
   // Live and only stuck: the close needs one session, not the 7-day cap (FN 2026-12-24: live a day, open until the owner asked).
   first.push(...dueTodo(mine.filter((t) => toClose(t, d.getTime()) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && !first.includes(t.key)).map((t) => t.key),
     seen, { now: d.getTime(), busy: live, free: free - first.length, repeatMin: opt.repeatMin }));
-  first.push(...dueTodo(mine.filter((t) => parkedDue(t, seen[t.key], d.getTime()) && !watching(t, d.getTime()) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && !first.includes(t.key)).map((t) => t.key),
+  first.push(...dueTodo(mine.filter((t) => parkedDue(t, seen[t.key], d.getTime(), begun[t.key]) && !watching(t, d.getTime()) && (!t.owner || t.owner === agent.id) && !held.has(t.key) && !first.includes(t.key)).map((t) => t.key),
     seen, { now: d.getTime(), busy: live, free: free - first.length, repeatMin: opt.repeatMin }));
   const second = dueTodo(asked, seen, { now: d.getTime(), busy: [...live, ...first], free: lane ? opt.askMax - liveAsks : free - first.length, repeatMin: lane ? opt.askRepeatMin : opt.repeatMin });
   const shared = lane ? 0 : second.length; // the plain slots the asks took
@@ -285,7 +299,7 @@ export function closeLine(key, now = Date.now()) {
 /** A parked task: the session looks whether what it waits for has happened. */
 export function parkedLine(key) {
   const t = tasks().find((x) => x.key === key);
-  return t?.parked && t.stage !== 'done' ? `- PARKED: ${key} waits (${t.parked}). Look at the real source (the log, the tracker, the thread, production) whether that has happened. It has -> remove the \`parked:\` line and finish the task. It has not -> write what you checked in the task file, keep the line, and end; nobody is messaged for it.\n` : '';
+  return t?.parked && t.stage !== 'done' ? `- PARKED: ${key} waits (${t.parked}). ${t.over ? `${t.over.keys.join(', ')} ${t.over.keys.length > 1 ? 'are' : 'is'} closed now. ` : ''}Look at the real source (the log, the tracker, the thread, production) whether that has happened. It has -> remove the \`parked:\` line and finish the task. It has not -> write what you checked in the task file, keep the line, and end; nobody is messaged for it.\n` : '';
 }
 
 /** A task that answers a teammate's ask (`ask:` line): the session builds it to the test environment and answers in that thread. */
@@ -306,7 +320,7 @@ export function twinLine(key) {
 /** What the session of a task stuck past the cap is told: it ends with the task decided. */
 export function unstickLine(agent, key, d = new Date()) {
   const days = overStuck(agent, d).find((o) => o.key === key)?.days;
-  return days ? `\n- UNSTICK: ${key} has been stuck ${days} days; the cap is ${STUCK_MAX_DAYS}. This run ends with it DECIDED, by you; the owner is not asked. Take the first that fits: (1) built already under another key -> close it as a duplicate with the evidence; (2) it waits on a question or a choice -> answer it yourself: the safe, reversible default, build it, write "decided by ${agent.id}: <what>, because <evidence>; to reverse: <how>" in the task file and remove the \`stuck:\` line; (3) part of it can ship without the blocker -> ship that part, close this task on it and open a task for the rest that names who owes what; (4) nothing can move without someone outside (a person, money, a contract, a date) -> park it: set \`status: blocked\` and add a line \`parked: <date>, <who owes what, since when>\`; it leaves the stuck clock and is looked at again after ${PARKED_LOOK_DAYS} days, or on a later day the line names. Never decided alone, so they are (4): spending money, a contract others built on, deleting data, a message to a real person, access between tenants.` : '';
+  return days ? `\n- UNSTICK: ${key} has been stuck ${days} days; the cap is ${STUCK_MAX_DAYS}. This run ends with it DECIDED, by you; the owner is not asked. Take the first that fits: (1) built already under another key -> close it as a duplicate with the evidence; (2) it waits on a question or a choice -> answer it yourself: the safe, reversible default, build it, write "decided by ${agent.id}: <what>, because <evidence>; to reverse: <how>" in the task file and remove the \`stuck:\` line; (3) part of it can ship without the blocker -> ship that part, close this task on it and open a task for the rest that names who owes what; (4) nothing can move without someone outside (a person, money, a contract, a date) -> park it: set \`status: blocked\` and add a line \`parked: <date>, <who owes what, since when>\`; it leaves the stuck clock and is looked at again after ${PARKED_LOOK_DAYS} days, on a later day the line names, or when every task it names is closed. Never decided alone, so they are (4): spending money, a contract others built on, deleting data, a message to a real person, access between tenants.` : '';
 }
 
 /** The prompt: core rules + expectations + the agent's procedure + why it runs + the brief + the trigger items. */

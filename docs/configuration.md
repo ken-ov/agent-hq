@@ -74,7 +74,7 @@ Environment overrides: `HQ_HOME` (install folder), `HQ_CONFIG` (config path), `H
                                            // a task with an `ask:` line (a teammate waits on it) has slots of its own: `askMax` (2) beside `max`, again after
                                            // `askRepeatMin` (60); askMax 0 = it shares `max`, first in line.
                                            // a task stuck for 7 days (its `stuck:` line; a `parked:` line stops the clock) goes first, as a run that must decide it.
-                                           // a task with a `live:` line and a `stuck:` line gets a session that closes it; "stuck: waits for <KEY>" ends when <KEY> closes.
+                                           // a task with a `live:` line and a `stuck:` line gets a session that closes it; "stuck: waits for <KEY>" ends when <KEY> closes, and a `parked:` line that names <KEY> is looked at again then.
                                            // a task with `watch-until: <ISO time>` in the future (a post-deploy watch) gets no session before it ends.
                                            // no todo task due -> tasks whose issue is in the tracker's backlog, by project priority, then milestone, then
                                            // issue priority, while fewer than `backlogWip` (3; 0 = never) of its tasks are in work;

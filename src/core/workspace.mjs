@@ -52,15 +52,28 @@ export function parseTask(file, text) {
 /** Pure: the task is inside its post-deploy watch: nothing to build until it ends, so it gets no session before that. */
 export const watching = (t, now = Date.now()) => Date.parse(t?.watchUntil ?? '') > now;
 
+/** The task keys a line names, without the task's own. */
+const namedKeys = (line, own) => [...new Set(String(line ?? '').match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? [])].filter((k) => k !== own);
+
 /**
  * Pure: the closed key a `stuck:` line waits for ("waits for <KEY>", "starts after <KEY>"), or null. Every key the line names must be
  * closed; a key it only mentions is no wait. Nothing re-read such a line after its blocker closed (FN 2026-12-24: 8 days).
  */
 export function spentStuck(t, closed = new Set()) {
-  const keys = [...new Set(String(t?.stuck ?? '').match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? [])].filter((k) => k !== t.key);
+  const keys = namedKeys(t?.stuck, t?.key);
   if (!keys.length || !keys.every((k) => closed.has(k))) return null;
   const k = /\b(?:(?:waits?|waiting|blocked)\s+(?:on|for|by|until):?|after|until|once)\s+([A-Z][A-Z0-9]*-\d+)\b/i.exec(t.stuck)?.[1];
   return keys.includes(k) ? k : null;
+}
+
+/**
+ * Pure: the tasks a `parked:` line names, once every one of them is closed: { keys, at }, `at` = when the last one closed (ms); else null.
+ * A word that reads like a key and is no known task (UTF-8) is not one. closedAt: Map key -> ISO time it closed, null while it is open.
+ */
+export function parkOver(t, closedAt = new Map()) {
+  const keys = namedKeys(t?.parked, t?.key).filter((k) => closedAt.has(k));
+  if (!keys.length || keys.some((k) => closedAt.get(k) === null)) return null;
+  return { keys, at: Math.max(...keys.map((k) => Date.parse(closedAt.get(k)) || 0)) };
 }
 
 /** Pure: a started task with no PR and no blocker. It has one way out: a session that works it to its PR, or writes the blocker. */

@@ -377,6 +377,15 @@ test('a stuck line that waits for a closed task holds nothing: the task gets its
   assert.doesNotMatch(composePrompt(cfg, agent, 'todo FR-2'), /FREED: FR-2/);
 });
 
+test('a task freed by its closed blocker gets its session in every open status, not only as todo', () => {
+  init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const task = (key, status, link = 'https://git.example.com/api/pull/1') => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: opener\nlink: ${link}\nstuck: waits for FS-90\n`);
+  sinkFor('fs').issue({ key: 'FS-90', title: 'the blocker', state: 'Done', stateType: 'completed' });
+  task('FS-1', 'blocked'); task('FS-2', 'review'); task('FS-3', 'doing'); task('FS-4', 'done'); task('FS-5', 'doing', '');
+  const agent = { id: 'opener', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 9 } };
+  assert.deepEqual(todoKeys(agent).sort(), ['FS-1', 'FS-2', 'FS-3'], 'a done one needs none; one started with no PR waits until its file is quiet, like any resume');
+});
+
 test('a task live on production whose only brake is a stuck line gets a session to close it, long before the 7-day cap', () => {
   init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
   const task = (key, status, body) => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: ${status}\nowner: closer\n${body}\n`);
@@ -430,6 +439,23 @@ test('a parked task is looked at again: on the day its line names, else a week a
   const at = day(7.5).toISOString();
   run("INSERT INTO jobs (agent, reason, status, created, started, ended) VALUES ('parker', 'todo PK-1', 'done', ?, ?, ?)", at, at, at);
   assert.deepEqual(todoKeys(agent, day(8)), [], 'a look that changed nothing is not repeated within the week');
+});
+
+test('a parked task whose line names another task is looked at when that task closes, not a week later', () => {
+  init(HOME); mkdirSync(join(HOME, 'workspace/tasks'), { recursive: true });
+  const task = (key, why) => writeFileSync(join(HOME, `workspace/tasks/${key}.md`), `# ${key} a task\nstatus: blocked\nowner: waiter\nparked: 2026-01-02, ${why}\n`);
+  const issue = (key, stateType, minutes) => sinkFor('pw').issue({ key, title: 'a blocker', state: stateType, stateType, updatedAt: minutesAgo(minutes) });
+  const ran = (key, from, to) => run("INSERT INTO jobs (agent, reason, status, created, started, ended) VALUES ('waiter', ?, 'done', ?, ?, ?)", `todo ${key}`, minutesAgo(from), minutesAgo(from), minutesAgo(to));
+  const agent = { id: 'waiter', prompt: 'playbook/agents/developer.md', every: 600, taskSessions: { max: 9 } };
+  task('PW-1', 'waits for PW-90, which adds the UTF-8 export'); task('PW-2', 'PW-90 and PW-91 go first'); task('PW-3', 'waits for PW-92'); task('PW-4', 'the vendor owes the contract');
+  issue('PW-90', 'started', 900); issue('PW-91', 'started', 900); ran('PW-1', 400, 300);
+  assert.deepEqual(todoKeys(agent), [], 'nothing they wait for has happened');
+  issue('PW-90', 'completed', 350); // while the last session of PW-1 ran, which may have read it open
+  issue('PW-92', 'completed', 350); // closed before the first sync that saw it
+  assert.deepEqual(todoKeys(agent).sort(), ['PW-1', 'PW-3'], 'every task the line names is closed; a word that is no task (UTF-8) is no wait');
+  assert.match(composePrompt({ ...base, agents: [agent] }, agent, 'todo PW-1'), /PARKED: PW-1 waits \(.*\)\. PW-90 is closed now\./);
+  ran('PW-1', 290, 250); ran('PW-3', 290, 250);
+  assert.deepEqual(todoKeys(agent), [], 'one look for each close, then the week again');
 });
 
 test('no todo task left: backlog tasks start by project, then milestone; a due todo goes first, the todo of a low project waits, a dropped task is resumed, work in progress caps it', () => {
