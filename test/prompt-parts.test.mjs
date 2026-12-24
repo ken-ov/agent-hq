@@ -20,3 +20,17 @@ test('a block whose condition is unknown stays; a task file with a repair block 
   assert.ok(runTags({ keyed: true }).has('cijam') && runTags({ keyed: true }).has('watch') && !runTags({ keyed: true }).has('repair'));
   assert.ok(runTags({ keyed: true, taskText: '# t\n## Prod repair\n' }).has('repair'));
 });
+
+test('a Needs-you run gets the section for a kind of item only when an item may be of that kind; unknown items send every section', async () => {
+  const { needTags, forRun } = await import('../src/core/prompt-parts.mjs');
+  const tags = (t, n) => [...needTags(t, n)].sort().join();
+  assert.equal(tags(['let an agent edit its own chat reply']), '');
+  assert.equal(tags(['T-1 parked task: prove where it stands']), 'parked');
+  assert.equal(tags(['fix the 909 rows on prod']), 'livechange,prodrepair');
+  assert.equal(tags(['rotate the old key']), 'livechange');
+  assert.equal(tags(['a', 'b'], 3), 'livechange,parked,prodrepair');
+  assert.equal(tags(['(failed: boom; run it yourself)']), 'livechange,parked,prodrepair');
+  const body = 'A\n<!-- only:parked PARKED TASK -->\nP\n<!-- /only -->\nZ';
+  assert.equal(forRun(body, needTags(['x']), 'f.md'), 'A\n(PARKED TASK: not sent, no item of this run is a parked task. Text: f.md, "only:parked".)\nZ');
+  assert.equal(forRun(body, needTags(['x'], 2), 'f.md'), 'A\nP\nZ');
+});
