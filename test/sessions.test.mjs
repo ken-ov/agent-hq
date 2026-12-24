@@ -8,7 +8,7 @@ import { sinkFor } from '../src/core/sink.mjs';
 import { createDispatcher } from '../src/core/dispatcher.mjs';
 import { derive } from '../src/core/inbox.mjs';
 import { init } from '../src/core/workspace.mjs';
-import { list, detail, condenseLine, STATUSES } from '../src/core/sessions.mjs';
+import { list, detail, condenseLine, started, append, STATUSES } from '../src/core/sessions.mjs';
 import { minutesAgo } from './helpers.mjs';
 
 const cfg = loadConfig();
@@ -45,4 +45,13 @@ test('a job is a session from the queue on: in-queue, in-process with its prompt
   end({ code: 0, output: 'ok' });
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(['done', 'stuck'].includes(detail(live.id).status));
+});
+
+test('a session is linked to the tasks of its reason and the ones it names itself, never the backlog its prompt or a tool result lists', () => {
+  init();
+  for (const k of ['COM-21', 'COM-22', 'COM-23', 'COM-24']) writeFileSync(join(HOME, `workspace/tasks/${k}.md`), `# ${k} a task\nStatus: doing\n`);
+  const id = started({ job: 9021, agent: 'triage', reason: 'todo COM-21', prompt: 'brief:\n- COM-22 [Backlog] other work\n- COM-23 [Backlog] more' });
+  append(id, JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: 'open tasks: COM-22, COM-23' }] } }));
+  append(id, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'COM-21 needs COM-24 first' }] } }));
+  assert.deepEqual(detail(id).tasks.sort(), ['COM-21', 'COM-24']);
 });

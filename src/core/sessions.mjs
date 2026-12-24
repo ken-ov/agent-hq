@@ -24,6 +24,8 @@ export function upsertSession(s) {
   row.id, row.routine, row.status, row.reason ?? null, row.prompt ?? null, row.job_id ?? null, row.pid ?? null, row.model ?? null, row.summary ?? null,
   row.result ?? null, row.created_at, row.started_at ?? null, row.ended_at ?? null, row.updated_at);
 }
+/** The tasks a session names itself: its own words and tool calls, never text it was handed (a tool result that lists the backlog). */
+export const ownKeys = (msgs = []) => keysIn(msgs.filter((m) => m.role === 'assistant').map((m) => m.text).join('\n'));
 export const linkTasks = (id, keys) => { for (const k of keys) run('INSERT OR IGNORE INTO session_tasks (session_id, task_key) VALUES (?, ?)', id, k); };
 
 /** A job is owed (or waits until `notBefore`): a placeholder session `q<job>` says so. */
@@ -38,7 +40,8 @@ export function started({ job, agent, reason, prompt, pid, startedAt = now() }) 
   const id = `s${job}-${Date.parse(startedAt)}`;
   run('DELETE FROM session_tasks WHERE session_id = ?', `q${job}`); run('DELETE FROM sessions WHERE id = ?', `q${job}`);
   upsertSession({ id, routine: agent, reason, prompt, job_id: job, pid, status: 'in-process', created_at: startedAt, started_at: startedAt, ended_at: null });
-  linkTasks(id, keysIn(`${reason}\n${prompt}`));
+  // Only the reason: the prompt carries the brief (every open task), which would link the session to the whole backlog.
+  linkTasks(id, keysIn(reason));
   return id;
 }
 
@@ -83,7 +86,7 @@ export function append(id, raw) {
   let n = counters.get(id) ?? get('SELECT count(*) AS n FROM session_messages WHERE session_id = ?', id).n;
   tx(() => { for (const m of msgs) run('INSERT OR REPLACE INTO session_messages (session_id, idx, role, kind, text, at) VALUES (?, ?, ?, ?, ?, ?)', id, n++, m.role, m.kind, m.text, now()); });
   counters.set(id, n);
-  linkTasks(id, keysIn(msgs.map((m) => m.text).join('\n')));
+  linkTasks(id, ownKeys(msgs));
 }
 /** A plain-text runner has no stream: keep its last output as one agent message. */
 export function appendText(id, text) {
