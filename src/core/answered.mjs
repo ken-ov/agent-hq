@@ -36,17 +36,20 @@ export function context({ thread = [], after = [], elsewhere = [], askId = null,
   if (elsewhere.length) parts.push('', '## Written in OTHER channels after the ask, by the owner or by the person who asked (the owner may have answered there)', ...elsewhere.map((m) => `(${m.channel ?? 'another channel'}) ${line({ ...m, text: String(m.text ?? '').slice(0, m.shared ? 1200 : 300) })}`));
   if (why) parts.push('', '## Why a script could not decide', why);
   // The owner's unrelated posts elsewhere do not make a conversation one the owner wrote in: only a thread there the asker is in too.
-  return { text: parts.join('\n'), ownerWrote: [...thread, ...after, ...elsewhere.filter((m) => m.shared)].some((m) => m.author === owner) };
+  // `since` = the lines of the ask and of what was written or edited after it: only those can prove it is answered.
+  const all = [...thread, ...after, ...elsewhere]; const from = all.find((m) => m.id === askId)?.at;
+  const since = all.filter((m) => !from || Date.parse(m.edited ?? m.at) >= Date.parse(from)).map(line).join('\n');
+  return { text: parts.join('\n'), since, ownerWrote: [...thread, ...after, ...elsewhere.filter((m) => m.shared)].some((m) => m.author === owner) };
 }
 
 /** Pure: the model's raw answer + the text it read -> { ok, verdict?: { waiting, why, quote, confidence, close }, error? }. */
-export function parseVerdict(raw = '', text = '') {
+export function parseVerdict(raw = '', text = '', since = text) {
   const s = String(raw); const a = s.indexOf('{'); const b = s.lastIndexOf('}');
   if (a < 0 || b <= a) return { ok: false, error: 'no JSON object in the answer' };
   let v; try { v = JSON.parse(s.slice(a, b + 1)); } catch (err) { return { ok: false, error: `bad JSON: ${err.message}` }; }
   if (typeof v.waiting !== 'boolean') return { ok: false, error: 'waiting is not true|false' };
   const quote = norm(v.quote); const confidence = Math.max(0, Math.min(1, Number(v.confidence) || 0));
-  const grounded = bare(quote).length >= 2 && bare(text).includes(bare(quote));
+  const grounded = bare(quote).length >= 2 && bare(since).includes(bare(quote));
   return { ok: true, verdict: { waiting: v.waiting, why: norm(v.why).slice(0, 240), quote: quote.slice(0, 240), confidence, close: !v.waiting && grounded && confidence >= MIN_CONFIDENCE } };
 }
 
@@ -133,7 +136,8 @@ export async function judgeAnswered(cfg, runner, { dry = false, log = () => {} }
     calls++;
     const a = await runner.ask({ system, input: c.input, model: opts.model });
     if (a.error) { out.push({ ref: it.ref, action: 'error', why: a.error }); if (/limit|overloaded|timed? ?out|ETIMEDOUT|ENOENT|Not logged in|API key/i.test(a.error)) break; continue; }
-    const r = parseVerdict(a.text, c.text);
+    const proof = c.since ?? c.text; // a thread closes only on words from the ask onwards, never on an older reply
+    const r = parseVerdict(a.text, c.text, proof);
     if (!r.ok) {
       // The model answered, but not with a verdict. The item stays (an unsure one opens) and the reading is stored, so the same
       // conversation is not sent again every pass: without the row it cost one call per item every `everyMin`, for ever.
@@ -144,7 +148,7 @@ export async function judgeAnswered(cfg, runner, { dry = false, log = () => {} }
     let v = r.verdict; let model = opts.model;
     if (!v.close && v.confidence < MIN_CONFIDENCE && opts.escalate && opts.escalate !== opts.model) { // the small model is not sure: the bigger one reads it once
       const b = await runner.ask({ system, input: c.input, model: opts.escalate });
-      const r2 = b.error ? null : parseVerdict(b.text, c.text);
+      const r2 = b.error ? null : parseVerdict(b.text, c.text, proof);
       if (r2?.ok) { v = r2.verdict; model = opts.escalate; }
     }
     if (v.close) setStatus(it.ref, 'done', { note: `${v.why} ("${v.quote.slice(0, 120)}"; read by ${model})`.slice(0, 500) });

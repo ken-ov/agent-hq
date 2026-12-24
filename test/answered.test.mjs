@@ -55,6 +55,14 @@ test('the model reads the thread with the ask marked and edits dated, and later 
   assert.equal(parseVerdict('no json', c.text).ok, false);
 });
 
+test('words written before the ask never close it; a later reply or the ask itself can', () => {
+  const c = context({ owner: O, askId: 'b', thread: [{ id: 'a', author: O, text: 'the default is fourteen days', at: '2026-01-01T08:00:00Z' }, { id: 'b', author: 'u-p', text: 'does due at signing mean within fourteen days?', at: '2026-01-01T09:00:00Z' }, { id: 'c', author: O, text: 'no, on the signing day', at: '2026-01-01T10:00:00Z' }] });
+  const close = (quote) => parseVerdict(JSON.stringify({ waiting: false, why: 'x', quote, confidence: 0.95 }), c.text, c.since).verdict.close;
+  assert.equal(close('the default is fourteen days'), false);
+  assert.equal(close('no, on the signing day'), true);
+  assert.equal(close('does due at signing mean within fourteen days'), true);
+});
+
 test('a pass closes an ask the owner answered outside the thread, opens an unsure one that waits, asks nothing for a plain tag, and never asks twice', async () => {
   s.message({ id: 'g1', channel: '#grp', author: 'u-peter', text: '<@u-owner> still holding off on this one?', mentions: [O], at: minutesAgo(40) });
   s.message({ id: 'g1a', channel: '#grp', author: O, text: 'Yes, still on hold until the list arrives', at: minutesAgo(30) });
