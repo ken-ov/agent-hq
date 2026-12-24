@@ -16,7 +16,7 @@ node bin/hq.mjs doctor
 
 - **Zero runtime dependencies.** Node 22.5+ built-ins only (`node:sqlite`, `node:test`, `fetch`). A new dependency needs a strong reason in the PR.
 - **The core names no vendor.** `src/core/` never imports from `src/adapters/<x>` or `src/runners/<x>` directly, and never contains a service name, host, person or id. Vendor code goes in an adapter or a runner.
-- **No personal or company data anywhere**: names, emails, ids, hosts, ticket keys. Use `example.com`, `U00000000`, `your-org`. `npm run check:leaks` must pass.
+- **No personal or company data anywhere**: names, emails, ids, hosts, ticket keys. Use `example.com`, `U00000000`, `your-org`. `npm run check:leaks` must pass; `.githooks/pre-push` (on after `npm install`) runs it on the commits of every push.
 - **A bug fix starts with a failing test** in `test/`, then the fix.
 - **Small modules with a header comment** saying what the module is for and the rules it enforces. Keep functions short; no dead code; no comments that restate the code.
 - **Fail closed** in anything that guards (guard, gates, web auth): on error, refuse.

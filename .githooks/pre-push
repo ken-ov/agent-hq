@@ -1,0 +1,6 @@
+#!/bin/sh
+# Refuses a push that would publish a leak. scripts/check-leaks.mjs reads the commits being pushed (git's ref lines on stdin), not the
+# working tree. On after `npm install` or `bash scripts/setup.sh` (scripts/git-hooks.mjs sets core.hooksPath).
+npm run --silent check:leaks -- --push "$1" && exit 0
+echo "push refused: the leak check did not pass (see above). A new commit that removes the leak is not enough: rewrite the one that has it." >&2
+exit 1

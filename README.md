@@ -156,7 +156,7 @@ agent-hq/
 ├── config/                    example and demo configs
 ├── deploy/                    service.sh (launchd / systemd), cloudflare/tunnel.sh
 ├── integrations/              Gmail Apps Script
-├── scripts/                   setup.sh, check-leaks.mjs
+├── scripts/                   setup.sh, check-leaks.mjs, git-hooks.mjs (turns on .githooks/)
 ├── docs/                      architecture, adapters, configuration, screenshots
 └── test/                      node:test suites (no dependencies)
 ```

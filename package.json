@@ -12,7 +12,8 @@
     "doctor": "node bin/hq.mjs doctor",
     "demo": "node bin/hq.mjs demo",
     "test": "node --test --no-warnings test/*.test.mjs",
-    "check:leaks": "node scripts/check-leaks.mjs"
+    "check:leaks": "node scripts/check-leaks.mjs",
+    "prepare": "node scripts/git-hooks.mjs"
   },
   "keywords": ["ai-agents", "claude-code", "orchestration", "slack", "linear", "devops", "local-first"],
   "files": ["bin", "src", "playbook", "config", "deploy", "integrations", "scripts"]
