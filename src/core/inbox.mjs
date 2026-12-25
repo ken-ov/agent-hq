@@ -91,7 +91,7 @@ export const BLOCKER_REASON = 'a teammate tagged you and names a blocker: never 
  */
 export const STATUS_NOTE = /^\s*(?:#{1,4} [^\n]*\n+\s*)?(?:[\p{L}.' -]{2,40}:\s*)?(?:\*\*(?:\p{Extended_Pictographic}️?\s*)?(?:RC (?:check|test|re-check)\b|Test summary\b|Moving to Verified\b|Verified (?:in|on) RC\b|Partly verified on RC\b|Fix is already merged\b|Not picked into release-train\b)|PR into rc:|Moved to (?:Backlog|Todo)\b)/iu;
 const ASKS_SOMETHING = /\?|\bplease\b|\bcould you\b|\bcan you\b|\bwould you\b|\bneeds? (?:you|me)\b|\breview (?:the|my|this|it|our)\b|@[a-z]|\/profiles\//i;
-export const isStatusNote = (body = '') => STATUS_NOTE.test(body) && !ASKS_SOMETHING.test(String(body).replace(/https?:\/\/\S+/g, '').replace(/`[^`\n]*`/g, ''));
+export const isStatusNote = (body = '') => STATUS_NOTE.test(body) && !ASKS_SOMETHING.test(String(body).replace(/https?:\/\/\S+/g, '').replace(/^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*$/gm, '').replace(/`[^`\n]*`/g, ''));
 export function commentVerdict(c, ctx) {
   const body = c.body ?? '';
   const mention = Boolean(ctx.handle) && new RegExp(`(^|[\\s(>])@${reEsc(ctx.handle)}(?![\\w.+])|/profiles/${reEsc(ctx.handle)}\\b`, 'i').test(body);
